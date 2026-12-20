@@ -1,5 +1,7 @@
 import React from 'react';
 import { act, create } from 'react-test-renderer';
+const mockValues = new Map<string, string>();
+jest.mock('../src/data/storage', () => ({ appStorage: { getString: (key: string) => mockValues.get(key), set: (key: string, value: string) => mockValues.set(key, value) } }));
 jest.mock('react-native', () => {
   const ReactRuntime = require('react');
   return { View: 'View', Text: 'Text', TextInput: 'TextInput', Pressable: 'Pressable', ActivityIndicator: 'ActivityIndicator', Keyboard: { dismiss: jest.fn() }, StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 },
@@ -19,7 +21,7 @@ import { ContentSearch } from '../src/screens/ContentSearch';
 import { runBookContentSearch } from '../src/core/contentSearchProcessor';
 import type { Book } from '../src/types';
 
-test('submits explicit queries, ignores stale search work, passes exact selection and process options', async () => {
+test('submits explicit queries, ignores stale search work, passes exact selection and saved options', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const requests: Parameters<typeof runBookContentSearch>[0][] = [];
   jest.mocked(runBookContentSearch).mockImplementation(async request => { requests.push(request); });
@@ -43,5 +45,12 @@ test('submits explicit queries, ignores stale search work, passes exact selectio
   await act(async () => input().props.onChangeText('Unsubmitted edit'));
   await act(async () => tree.root.findByProps({ accessibilityLabel: 'T: Second' }).props.onPress());
   expect(select).toHaveBeenCalledWith({ query: 'Second', regex: true, results: [item], selected: 0 });
+  await act(async () => tree.root.findByProps({ accessibilityLabel: 'contentSearchUp' }).props.onPress());
+  expect(requests[2]).toMatchObject({ query: 'Second', scope: 'up', regex: true, replaceEnabled: true });
+  await act(async () => tree.unmount());
+  await act(async () => { tree = create(<ContentSearch book={book} select={select} back={jest.fn()} />); });
+  await act(async () => tree.root.findByProps({ accessibilityLabel: 'contentSearchOptions' }).props.onPress());
+  for (const label of ['contentSearchUp', 'contentSearchReplace', 'useRegex'])
+    expect(tree.root.findByProps({ accessibilityLabel: label }).props.accessibilityState.checked).toBe(true);
   await act(async () => tree.unmount()); expect(requests[1].signal.aborted).toBe(true);
 });

@@ -2,13 +2,13 @@
 
 目标：保留当前 Android 源项目的全部可观察行为与视觉状态。现有实现不等于通过验收。
 
-旧 `.htyf-migration` 报告已移除，历史说明不作为当前证据；本轮记录位于 `docs/testing/`，未重建旧报告。
+[2026-12-15 上游增量与验收](docs/testing/upstream-330e606c4.md)。已按当前源码重建本地全量审计，历史说明不作为当前证据。
 
 2026-10-28 用户指定：只使用独立 iOS 模拟器调试，不进行 Android 构建或设备验收。源 Kotlin/布局仍为还原规格。
 
-- 源：`/Users/dgz/code/github/legado`，Kotlin/Android，`app/src/main/AndroidManifest.xml` 为入口证据。
-- 目标：`/Users/dgz/code/github/legado/HTYF`。当前文件系统上 `HTYF` 与已有 `htyf` 为同一个目录，复用已有独立 Git 仓库，不重新初始化。
-- 模板：direct React Native `app`。已有初始化命令/模板版本未记录，不能追认；保留现有配置和用户未提交修改。
+- 源：`~/code/github/legado`，Kotlin/Android，`app/src/main/AndroidManifest.xml` 为入口证据。
+- 目标：`~/code/htyf-miniapps/apps/legado`。当前文件系统上 `HTYF` 与已有 `htyf` 为同一个目录，复用已有独立 Git 仓库，不重新初始化。
+- 模板：direct React Native `app`。本轮未重新初始化，历史初始化命令未记录。官方模板同步版本见 [模板更新记录](docs/template-update.md)，当前为 `8c6fc84`。
 - 源哈希与入口全集：`.htyf-migration/source-audit.json`、`.htyf-migration/source-entrypoints.md`。
 - 当前审计不是成功迁移基线；没有 `source-state.json`。待逐项通过后再建立该基线。
 - 标记：`[ ]` 待实现或验收；`[!]` 已确认平台阻塞；`[x]` 只用于有当前证据的通过项。

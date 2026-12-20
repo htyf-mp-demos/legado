@@ -3,13 +3,25 @@ import {
   displayReadRecordAuthors,
   mergeReadRecordAuthors,
   readRecordAuthorIsBlank,
-  READ_RECORD_AUTHOR_SEPARATOR,
+  READ_RECORD_AUTHOR_PREFIX,
+  decodeReadRecordAuthors,
 } from './readRecordAuthors';
 
 /** Milliseconds stored as a number when safe, otherwise an exact decimal Android Long string. */
 export type ReadRecordLong = number | string;
-/** deviceId + exact bookName is the native key; bookId is an optional legacy target navigation hint. */
-export type ReadRecord = {
+type Snapshot = {
+  lastChapterTitle?: string | null;
+  lastChapterIndex?: number;
+  lastChapterPos?: number;
+  coverUrl?: string | null;
+};
+export type RecordName = { bookName: string; author: string };
+/** Timing is keyed by device, original title and original author. Display edits never replace these keys. */
+export type ReadRecord = Snapshot & {
+  resolvedAuthor?: string | null;
+  displayBookName?: string;
+  displayAuthor?: string;
+  metadataEditedAt?: ReadRecordLong;
   deviceId?: string;
   bookId?: string;
   bookName: string;
@@ -17,7 +29,7 @@ export type ReadRecord = {
   readTime: ReadRecordLong;
   lastRead: ReadRecordLong;
 };
-export type ReadRecordShow = {
+export type ReadRecordShow = Snapshot & {
   bookName: string;
   author: string;
   displayAuthor: string;
@@ -59,8 +71,8 @@ const sum = (a: bigint, b: bigint) => {
   return value;
 };
 export const readRecordIdentity = (
-  row: Pick<ReadRecord, 'deviceId' | 'bookName'>,
-) => JSON.stringify([row.deviceId ?? '', row.bookName]);
+  row: Pick<ReadRecord, 'deviceId' | 'bookName' | 'author'>,
+) => JSON.stringify([row.deviceId ?? '', row.bookName, row.author]);
 
 /** Keep legacy target rows readable without rewriting persisted data merely by opening the page. */
 export function normalizeReadRecord(value: unknown): ReadRecord | null {
@@ -71,6 +83,18 @@ export function normalizeReadRecord(value: unknown): ReadRecord | null {
     (row.deviceId !== undefined && typeof row.deviceId !== 'string')
   )
     return null;
+  for (const field of [
+    'displayBookName',
+    'displayAuthor',
+    'resolvedAuthor',
+    'lastChapterTitle',
+    'coverUrl',
+  ]) {
+    if (row[field] != null && typeof row[field] !== 'string') return null;
+  }
+  for (const field of ['lastChapterIndex', 'lastChapterPos']) {
+    if (row[field] !== undefined && !Number.isInteger(row[field])) return null;
+  }
   return {
     ...row,
     bookName: row.bookName,
@@ -82,7 +106,58 @@ export function normalizeReadRecord(value: unknown): ReadRecord | null {
   } as ReadRecord;
 }
 
-/** Aggregate all device rows BEFORE SQLite LIKE HAVING; stable sort ties inherit localized DAO order. */
+const editTime = (record: ReadRecord) =>
+  readRecordLong(record.metadataEditedAt);
+/** A pre-metadata backup resolves its author only when the physical key was blank. */
+export function displayedRecord(record: ReadRecord): RecordName {
+  const edited = editTime(record) > 0n;
+  return {
+    bookName: edited
+      ? (record.displayBookName ?? record.bookName)
+      : record.bookName,
+    author: edited
+      ? (record.displayAuthor ?? record.author)
+      : record.author || record.resolvedAuthor || '',
+  };
+}
+export const recordGroup = ({ bookName, author }: RecordName) =>
+  JSON.stringify([bookName, author]);
+export function recordMatches(row: ReadRecord, name: RecordName) {
+  const display = displayedRecord(row);
+  return display.bookName === name.bookName && display.author === name.author;
+}
+
+const metadataKey = (row: ReadRecord) =>
+  JSON.stringify([
+    row.bookName,
+    row.author,
+    row.author ? '' : (row.resolvedAuthor ?? ''),
+  ]);
+function copyMetadata(row: ReadRecord, metadata?: ReadRecord): ReadRecord {
+  if (
+    !metadata ||
+    editTime(metadata) <= 0n ||
+    editTime(metadata) < editTime(row)
+  )
+    return row;
+  const display = displayedRecord(metadata);
+  return {
+    ...row,
+    displayBookName: display.bookName,
+    displayAuthor: display.author,
+    metadataEditedAt: metadata.metadataEditedAt,
+  };
+}
+/** Room chooses the most recent snapshot, breaking ties using physical keys in binary order. */
+function earlierKey(a: ReadRecord, b: ReadRecord) {
+  for (const key of ['deviceId', 'bookName', 'author'] as const) {
+    const x = a[key] ?? '',
+      y = b[key] ?? '';
+    if (x !== y) return x < y;
+  }
+  return false;
+}
+
 export function selectReadRecords(
   records: ReadRecord[],
   query: string,
@@ -91,45 +166,121 @@ export function selectReadRecords(
   chinese: (a: string, b: string) => number = (a, b) =>
     a.localeCompare(b, 'zh-Hans-CN'),
 ): ReadRecordShow[] {
-  const groups = new Map<
-    string,
-    { time: bigint; last: bigint; authors: string[] }
-  >();
-  for (const record of records) {
-    const current = groups.get(record.bookName) ?? {
-      time: 0n,
-      last: readRecordLong(record.lastRead),
-      authors: [],
-    };
-    current.time = sum(current.time, readRecordLong(record.readTime));
-    const last = readRecordLong(record.lastRead);
-    if (last > current.last) current.last = last;
-    current.authors.push(record.author);
-    groups.set(record.bookName, current);
+  const groups = new Map<string, { time: bigint; latest: ReadRecord }>();
+  for (const row of records) {
+    const key = recordGroup(displayedRecord(row));
+    const group = groups.get(key) ?? { time: 0n, latest: row };
+    group.time = sum(group.time, readRecordLong(row.readTime));
+    const cmp = compareLong(row.lastRead, group.latest.lastRead);
+    if (cmp > 0 || (cmp === 0 && earlierKey(row, group.latest)))
+      group.latest = row;
+    groups.set(key, group);
   }
-  const result = [...groups]
-    .map(([bookName, row]) => {
-      const author = row.authors.join(READ_RECORD_AUTHOR_SEPARATOR);
-      return {
-        bookName,
-        author,
-        displayAuthor: displayReadRecordAuthors(author),
-        readTime: storeReadRecordLong(row.time),
-        lastRead: storeReadRecordLong(row.last),
-      };
-    })
-    .filter(
-      row =>
-        sqliteLike(row.bookName, `%${query}%`) ||
-        sqliteLike(row.author, `%${query}%`),
+  const result: ReadRecordShow[] = [];
+  for (const { time, latest } of groups.values()) {
+    const { bookName, author } = displayedRecord(latest);
+    if (
+      !readRecordAuthorIsBlank(query) &&
+      !sqliteLike(bookName, `%${query}%`) &&
+      !sqliteLike(author, `%${query}%`)
     )
-    .sort((a, b) => localized(a.bookName, b.bookName));
+      continue;
+    const {
+      lastRead,
+      lastChapterTitle,
+      lastChapterIndex,
+      lastChapterPos,
+      coverUrl,
+    } = latest;
+    result.push({
+      bookName,
+      author,
+      displayAuthor: displayReadRecordAuthors(author),
+      readTime: storeReadRecordLong(time),
+      lastRead,
+      lastChapterTitle,
+      lastChapterIndex,
+      lastChapterPos,
+      coverUrl,
+    });
+  }
+  result.sort(
+    (a, b) =>
+      localized(a.bookName, b.bookName) || localized(a.author, b.author),
+  );
   return result.sort((a, b) =>
     sort === 'duration'
       ? compareLong(b.readTime, a.readTime)
       : sort === 'recent'
         ? compareLong(b.lastRead, a.lastRead)
-        : chinese(a.bookName, b.bookName),
+        : chinese(a.bookName, b.bookName) ||
+          chinese(a.displayAuthor, b.displayAuthor),
+  );
+}
+
+/** Rename the entire displayed group, preserving every device's original timing key. */
+export function renameReadRecordGroup(
+  records: ReadRecord[],
+  from: RecordName,
+  to: RecordName,
+  now = Date.now(),
+) {
+  if (!to.bookName.trim()) throw new Error('书名不能为空');
+  if (from.bookName === to.bookName && from.author === to.author)
+    return records;
+  let edited = BigInt(Math.max(1, Math.trunc(now)));
+  for (const row of records)
+    if (editTime(row) >= edited) edited = editTime(row) + 1n;
+  if (edited > MAX) throw new RangeError('阅读记录编辑时间超出范围');
+  return records.map(row =>
+    recordMatches(row, from)
+      ? {
+          ...row,
+          displayBookName: to.bookName,
+          displayAuthor: to.author,
+          metadataEditedAt: storeReadRecordLong(edited),
+        }
+      : row,
+  );
+}
+
+/** Removing a historical author label does not divide or discard the old counter. */
+export function removeLegacyAuthor(
+  records: ReadRecord[],
+  from: RecordName,
+  removed: string,
+) {
+  const names = decodeReadRecordAuthors(from.author);
+  if (
+    !from.author.startsWith(READ_RECORD_AUTHOR_PREFIX) ||
+    names.length < 2 ||
+    !names.includes(removed)
+  )
+    return records;
+  const author = names
+    .filter(name => name !== removed)
+    .reduce(mergeReadRecordAuthors);
+  return renameReadRecordGroup(records, from, {
+    bookName: from.bookName,
+    author,
+  });
+}
+
+/** Preserve a blank physical author while assigning its display identity once, across devices. */
+export function resolveUnknownAuthor(
+  records: ReadRecord[],
+  bookName: string,
+  author: string,
+) {
+  if (
+    readRecordAuthorIsBlank(author) ||
+    author.startsWith(READ_RECORD_AUTHOR_PREFIX)
+  )
+    return records;
+  return records.map(row =>
+    row.bookName === bookName && row.author === '' && row.resolvedAuthor == null
+      ? { ...row, resolvedAuthor: author }
+      : row,
   );
 }
 
@@ -146,14 +297,18 @@ export function totalReadRecordTime(records: ReadRecord[]): ReadRecordLong {
 /** Source formatDuring uses total hours, omits zero units and formats negative durations as 0秒. */
 export function formatNativeReadDuration(
   value: ReadRecordLong | bigint,
+  useDays = false,
+  showSeconds = true,
 ): string {
   const ms = typeof value === 'bigint' ? value : readRecordLong(value),
-    h = ms / 3600000n,
+    hours = ms / 3600000n,
+    d = useDays ? hours / 24n : 0n,
+    h = useDays ? hours % 24n : hours,
     m = (ms % 3600000n) / 60000n,
     s = (ms % 60000n) / 1000n;
   return (
-    `${h > 0n ? `${h}小时` : ''}${m > 0n ? `${m}分钟` : ''}${s > 0n ? `${s}秒` : ''}` ||
-    '0秒'
+    `${d > 0n ? `${d}天` : ''}${h > 0n ? `${h}小时` : ''}${m > 0n ? `${m}分钟` : ''}${showSeconds && s > 0n ? `${s}秒` : ''}` ||
+    (showSeconds ? '0秒' : '0分钟')
   );
 }
 
@@ -289,58 +444,99 @@ export function formatReadRecordDate(
   return `${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${date.toString().padStart(2, '0')}`;
 }
 
-/** Compact only old target duplicate IDs into the native key, preserving accumulated time/authors. */
-export function coalesceReadRecordRows(records: ReadRecord[]): ReadRecord[] {
+/** Legacy local IDs could duplicate a physical counter. Compact only exact triple matches. */
+export function coalesceReadRecordRows(
+  records: ReadRecord[],
+  localDevice?: string,
+): ReadRecord[] {
   const rows = new Map<string, ReadRecord>();
-  for (const row of records) {
+  for (const input of records) {
+    // Older HTYF rows used bookId without a device. Adopt them once before replaying their backup.
+    const row =
+      localDevice && input.bookId && !input.deviceId
+        ? { ...input, deviceId: localDevice }
+        : input;
     const key = readRecordIdentity(row),
-      previous = rows.get(key);
+      old = rows.get(key);
+    if (!old) {
+      rows.set(key, row);
+      continue;
+    }
+    const latest = compareLong(old.lastRead, row.lastRead) >= 0 ? old : row;
     rows.set(
       key,
-      previous
-        ? {
-            ...previous,
-            readTime: storeReadRecordLong(
-              sum(
-                readRecordLong(previous.readTime),
-                readRecordLong(row.readTime),
-              ),
-            ),
-            lastRead:
-              compareLong(previous.lastRead, row.lastRead) >= 0
-                ? previous.lastRead
-                : row.lastRead,
-            author: mergeReadRecordAuthors(previous.author, row.author),
-          }
-        : row,
+      copyMetadata(
+        {
+          ...latest,
+          readTime: storeReadRecordLong(
+            sum(readRecordLong(old.readTime), readRecordLong(row.readTime)),
+          ),
+        },
+        editTime(old) >= editTime(row) ? old : row,
+      ),
     );
   }
   return [...rows.values()];
 }
 
-/** Restore DAO insert semantics: own counter never decreases; foreign counters replace; authors always merge. */
+function mergeSnapshot(
+  old: ReadRecord,
+  row: ReadRecord,
+  local: boolean,
+): ReadRecord {
+  const newest = compareLong(row.lastRead, old.lastRead) >= 0 ? row : old;
+  const previous = newest === row ? old : row;
+  const chapter =
+    (newest.lastChapterIndex ?? -1) >= 0 || newest.lastChapterTitle?.trim()
+      ? newest
+      : previous;
+  return copyMetadata(
+    {
+      ...row,
+      bookId: row.bookId ?? old.bookId,
+      readTime:
+        local && compareLong(old.readTime, row.readTime) > 0
+          ? old.readTime
+          : row.readTime,
+      lastRead: newest.lastRead,
+      lastChapterIndex: chapter.lastChapterIndex,
+      lastChapterPos: chapter.lastChapterPos,
+      lastChapterTitle: chapter.lastChapterTitle,
+      coverUrl: newest.coverUrl?.trim() ? newest.coverUrl : previous.coverUrl,
+      resolvedAuthor: old.resolvedAuthor ?? row.resolvedAuthor,
+    },
+    old,
+  );
+}
+
+/** Restore per physical key. Only the local counter is monotone. Edits propagate to sibling devices. */
 export function mergeReadRecordRows(
   current: ReadRecord[],
   incoming: ReadRecord[],
   ownDeviceId?: string,
 ): ReadRecord[] {
-  const rows = new Map(
-    coalesceReadRecordRows(current).map(row => [readRecordIdentity(row), row]),
-  );
-  for (const row of incoming) {
-    const key = readRecordIdentity(row),
-      previous = rows.get(key);
-    const keep =
-      previous &&
-      ownDeviceId !== undefined &&
-      (row.deviceId ?? '') === ownDeviceId &&
-      compareLong(previous.readTime, row.readTime) >= 0;
-    if (keep && readRecordAuthorIsBlank(row.author)) continue;
-    const value = keep ? previous : { ...previous, ...row };
-    rows.set(key, {
-      ...value,
-      author: mergeReadRecordAuthors(previous?.author ?? '', row.author),
-    });
+  const rows = new Map<string, ReadRecord>(),
+    metadata = new Map<string, ReadRecord>();
+  const index = (row: ReadRecord) => {
+    const key = metadataKey(row),
+      prior = metadata.get(key);
+    if (editTime(row) > 0n && (!prior || editTime(row) > editTime(prior)))
+      metadata.set(key, row);
+    rows.set(readRecordIdentity(row), row);
+  };
+  for (const row of coalesceReadRecordRows(current, ownDeviceId)) index(row);
+  for (const input of incoming) {
+    const row =
+      ownDeviceId && readRecordAuthorIsBlank(input.deviceId ?? '')
+        ? { ...input, deviceId: ownDeviceId }
+        : input;
+    const old = rows.get(readRecordIdentity(row));
+    const next = old
+      ? mergeSnapshot(old, row, (row.deviceId ?? '') === ownDeviceId)
+      : row;
+    index(copyMetadata(next, metadata.get(metadataKey(next))));
   }
-  return [...rows.values()];
+  return [...rows.values()].map(row =>
+    copyMetadata(row, metadata.get(metadataKey(row))),
+  );
 }

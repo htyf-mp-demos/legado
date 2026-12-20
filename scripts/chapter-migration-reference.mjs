@@ -17,11 +17,11 @@ const jar = path.resolve(argument('--commons-jar')),
   java = process.env.LEGADO_JAVA_BIN ?? 'java',
   helpPath = path.join(
     root,
-    '../app/src/main/java/io/legado/app/help/book/BookHelp.kt',
+    '../../../github/legado/app/src/main/java/io/legado/app/help/book/BookHelp.kt',
   ),
   numbersPath = path.join(
     root,
-    '../app/src/main/java/io/legado/app/utils/StringUtils.kt',
+    '../../../github/legado/app/src/main/java/io/legado/app/utils/StringUtils.kt',
   ),
   help = await fs.readFile(helpPath, 'utf8');
 const pattern = name => {

@@ -286,7 +286,7 @@ Web 封面跟进：原生规格 84×112 centerCrop PNG、失败默认图、三�
 
 ## HTYF 宿主依赖约束待核对（2026-11-02）
 
-用户要求小程序只使用 HTYF 的依赖，不能修改原生工程。本轮核对 `/Users/dgz/code/hty/apps/htyf-app/package.json`：`react-native-quick-crypto` 已由宿主提供（宿主 1.1.7、目标和 CLI 共享清单 1.1.6），但目标直接依赖的 `css-select`、`htmlparser2`、`iconv-lite`、`js-interpreter`、`parse5`、`parse5-htmlparser2-tree-adapter` 和 `re2js` 没有作为宿主直接依赖列出。它们是打入小程序的纯 JavaScript，不需要新增原生模块；在按用户要求完成依赖替换/确认之前，不视为满足该约束。宿主已有 `cheerio`、`react-native-quickjs-sandbox`，但后者当前暴露的同步 `evalCode` 没有中断、内存限制接口，不能直接取代现有受限脚本执行并保持其运行边界。后续应逐项核对现有宿主能力、语义和取消机制，不通过改原生工程或直接引入额外依赖解决。
+用户要求小程序只使用 HTYF 的依赖，不能修改原生工程。本轮核对 `~/code/hty/apps/htyf-app/package.json`：`react-native-quick-crypto` 已由宿主提供（宿主 1.1.7、目标和 CLI 共享清单 1.1.6），但目标直接依赖的 `css-select`、`htmlparser2`、`iconv-lite`、`js-interpreter`、`parse5`、`parse5-htmlparser2-tree-adapter` 和 `re2js` 没有作为宿主直接依赖列出。它们是打入小程序的纯 JavaScript，不需要新增原生模块；在按用户要求完成依赖替换/确认之前，不视为满足该约束。宿主已有 `cheerio`、`react-native-quickjs-sandbox`，但后者当前暴露的同步 `evalCode` 没有中断、内存限制接口，不能直接取代现有受限脚本执行并保持其运行边界。后续应逐项核对现有宿主能力、语义和取消机制，不通过改原生工程或直接引入额外依赖解决。
 
 可复现核对：`node scripts/audit-host-dependencies.mjs package.json /path/to/htyf-app/package.json src` 会检查目标的直接运行时依赖及源码中的直接导入（源码扫描是保守文本检查，不代替打包审计）；对当前宿主运行时额外发现源码直接使用了 `domhandler`。构建工具 `@htyf-mp/cli` 不计入宿主运行时依赖。该检查按依赖名称比对，不证明版本或实际宿主共享机制兼容。
 
@@ -345,3 +345,8 @@ JavaScript 书源的搜索、发现、详情、目录及正文规则已接入 `b
 2026-11-03：UTF-32/UCS-4 自动与固定字节序的 TXT 解码、书源 URL 编码及原有响应别名回退改为小程序内处理，已有 ICU 响应路径保持原行为。对旧编码器的随机和边界测试及独立 iOS 模拟器 12 组函数样本通过，详见 `testing/txt-local-codec/README.md`。其他编码仍回退 `iconv-lite`，`js-interpreter` 和 `re2js` 仍未满足宿主依赖限制。
 
 2026-11-03 后续：剩余 UTF-7、CESU-8、自动 UTF-16 及内部别名路径已改为小程序内实现，`iconv-lite` 移至开发依赖，源码和临时 iOS 构建的模块清单均不再直接包含该包。已知 415 个名称及年份后缀、随机损坏输入、旧编码器差分和独立 iOS 11 组函数样本通过；详见 `testing/txt-local-codec/README.md`。`js-interpreter` 和 `re2js` 仍为非宿主直接运行时依赖，完整约束未满足；未验证真实宿主或物理手机。
+
+## Android release checks in My (2026-12-15)
+
+- [!] Upstream #1313 moves stable and beta updates into the customizable More screen. The RN screen can fetch public releases and show release notes in the reader. Android package version checks, APK installation and installer permissions have no equivalent in this iOS mini-app. The release tag belongs to Android Legado. The HTYF mini-app keeps its own independent version.
+- The implementation is in `src/components/LegadoReleaseSheet.tsx`. Confirm both channels, cancellation, empty results, network failures and opening the release page in the host. An Android installer would require a separately supported platform capability.

@@ -1,3 +1,4 @@
+import {MEMOS_KEY,memoOwner,parseBookMemos} from '../core/bookMemos';
 import type { MMKV } from 'react-native-mmkv';
 import {
   APP_STORAGE_ID,
@@ -161,10 +162,16 @@ export function createBackup(
         }
       : {}),
   };
+  const memos=payload.entries[MEMOS_KEY], shelf=payload.entries['library.v1'];
+  if(memos?.type==='string'){
+    const books=shelf?.type==='string'?JSON.parse(shelf.value):[];
+    const urls=new Set(books.map(memoOwner));
+    memos.value=JSON.stringify(parseBookMemos(memos.value).filter(row=>urls.has(row.bookUrl)));
+  }
   return JSON.stringify(
-    preferences.categories.persistedCovers
+    preferences.categories.persistedCovers && preferences.categories.readRecordCovers
       ? payload
-      : mapBackupMedia(payload, value => value, false),
+      : mapBackupMedia(payload, value => value, preferences.categories.persistedCovers, preferences.categories.readRecordCovers),
   );
 }
 

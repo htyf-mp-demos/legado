@@ -7,6 +7,8 @@ export type CoverPreferences = {
   useDefaultCover: boolean;
   horizontal: boolean;
   keepPunctuation: boolean;
+  readRecordCover: string;
+  readRecordCoverDark: string;
   defaultCover: string;
   defaultCoverDark: string;
   showName: boolean;
@@ -19,6 +21,8 @@ export const defaultCoverPreferences: CoverPreferences = {
   useDefaultCover: false,
   horizontal: false,
   keepPunctuation: false,
+  readRecordCover: '',
+  readRecordCoverDark: '',
   defaultCover: '',
   defaultCoverDark: '',
   showName: true,
@@ -32,6 +36,8 @@ export function normalizeCoverPreferences(
   return {
     ...defaultCoverPreferences,
     ...value,
+    readRecordCover: String(value.readRecordCover ?? ''),
+    readRecordCoverDark: String(value.readRecordCoverDark ?? ''),
     defaultCover: String(value.defaultCover ?? ''),
     defaultCoverDark: String(value.defaultCoverDark ?? ''),
   };

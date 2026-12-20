@@ -1,3 +1,4 @@
+import {recordReadTime} from '../data/readRecords';
 import { useBookVisit } from '../hooks/useBookVisit';
 import { useBookCatalogue } from '../hooks/useBookCatalogue';
 import { BookCatalogueStatus } from '../components/BookCatalogueStatus';
@@ -95,6 +96,11 @@ export function AudioPlayer({
   const chapters = book?.chapters ?? [];
   const safeIndex = Math.max(0, Math.min(chapterIndex, chapters.length - 1));
   const chapter = chapters[safeIndex];
+  useEffect(()=>{
+    if(!book || !prepared || playback.state!==State.Playing)return;
+    const started=Date.now(), snapshot={...book,currentChapterIndex:safeIndex,chapterTitle:chapter?.title??book.chapterTitle};
+    return ()=>{const now=Date.now();recordReadTime(snapshot,now-started,now);};
+  },[book?.id,book?.name,book?.author,chapter?.id,safeIndex,prepared,playback.state]);
   useEffect(() => {
     if (Platform.OS === 'android' && Number(Platform.Version) >= 33)
       void requestNotifications(['alert', 'sound']).catch(() => undefined);

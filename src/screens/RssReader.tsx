@@ -14,6 +14,7 @@ import { PageHeader } from '../components/PageHeader';
 import { InTreeSheet } from '../components/InTreeSheet';
 import { fetchRssArticleContent } from '../core/rss';
 import {
+  rssRecordEnabled,
   loadRssArticles,
   loadRssSources,
   saveRssArticles,
@@ -47,6 +48,7 @@ export function RssReader({
 }) {
   const { colors, t } = useAppTheme();
   const [articles, setArticles] = useState(() => {
+    if (!rssRecordEnabled()) return loadRssArticles();
     const next = updateRssArticle(loadRssArticles(), articleId, {
       read: true,
       readTime: Date.now(),

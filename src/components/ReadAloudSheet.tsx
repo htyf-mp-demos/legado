@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useImperativeHandle,
+  type Ref,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -16,25 +23,44 @@ import {
 } from '../data/httpTts';
 import { readAloudParagraphs } from '../core/httpTts';
 import { ReadAloudController, type ReadAloudState } from '../core/readAloud';
-import { createHttpTtsDriver } from '../services/httpTtsAudio';
+import { addAppLog } from '../data/appLog';
+import {
+  createHttpTtsDriver,
+  loadHttpTtsAudio,
+} from '../services/httpTtsAudio';
 import { useAppTheme } from '../theme/AppTheme';
+
+/** Paragraph controls use the same playback session as the reader sheet. */
+export type ParagraphPlayback = { toggle: (first: number) => void };
 
 /** Foreground HTTP speech controls. Closing the sheet retains speech; leaving the reader releases it. */
 export function ReadAloudSheet({
   visible,
+  paragraphSpeech,
+  playback,
+  onPlayback,
+  onUnavailable,
+  upcomingSpeech,
   focused,
   onDismiss,
   content,
   chapterTitle,
+  chapterId,
   previousChapter,
   nextChapter,
   openEngines,
 }: {
   visible: boolean;
+  paragraphSpeech?: string[];
+  upcomingSpeech?: string[];
+  playback?: Ref<ParagraphPlayback>;
+  onPlayback?: (value: ReadAloudState | undefined) => void;
+  onUnavailable?: () => void;
   focused: boolean;
   onDismiss: () => void;
   content: string;
   chapterTitle: string;
+  chapterId: string;
   previousChapter?: () => void;
   nextChapter?: () => void;
   openEngines: () => void;
@@ -42,8 +68,16 @@ export function ReadAloudSheet({
   const { colors, t } = useAppTheme();
   const [preferences, setPreferences] = useState(loadReadAloudPreferences),
     [engines, setEngines] = useState(loadHttpTts);
-  const [requested, setRequested] = useState(false),
-    [startIndex, setStartIndex] = useState(0);
+  const [requested, setRequested] = useState(false);
+  const [startPoint, setStartPoint] = useState({ chapterId, index: 0 });
+  const startIndex = startPoint.chapterId === chapterId ? startPoint.index : 0;
+  const setStartIndex = (index: number) => setStartPoint({ chapterId, index });
+  useEffect(() => {
+    if (startPoint.chapterId !== chapterId)
+      setStartPoint({ chapterId, index: 0 });
+  }, [chapterId, startPoint.chapterId]);
+  const unavailable = useRef(onUnavailable);
+  unavailable.current = onUnavailable;
   const [state, setState] = useState<ReadAloudState>({
     status: 'idle',
     paragraph: 0,
@@ -53,7 +87,10 @@ export function ReadAloudSheet({
   const controller = useRef<ReadAloudController | undefined>(undefined),
     completion = useRef(nextChapter);
   completion.current = nextChapter;
-  const paragraphs = useMemo(() => readAloudParagraphs(content), [content]);
+  const paragraphs = useMemo(
+    () => paragraphSpeech ?? readAloudParagraphs(content),
+    [paragraphSpeech, content],
+  );
   const engine = engines.find(item => item.id === preferences.engineId);
   const wasActive = useRef(false);
   useEffect(() => {
@@ -66,8 +103,35 @@ export function ReadAloudSheet({
     }
   }, [visible]);
   useEffect(() => {
-    setStartIndex(0);
-  }, [content]);
+    onPlayback?.(focused && requested && paragraphSpeech ? state : undefined);
+  }, [focused, requested, state, paragraphSpeech, onPlayback]);
+  // Only warm the next ten readable items once the last current audio is ready.
+  // A pause retains the active request. Chapter/engine changes cancel stale work.
+  const warmNext =
+    requested &&
+    focused &&
+    state.paragraph === paragraphs.length - 1 &&
+    (state.status === 'playing' || state.status === 'paused');
+  useEffect(() => {
+    if (!warmNext || !engine || !upcomingSpeech?.length) return;
+    const abort = new AbortController();
+    const warm = async () => {
+      for (const text of upcomingSpeech.slice(0, 10)) {
+        if (abort.signal.aborted) break;
+        await loadHttpTtsAudio(
+          engine,
+          text,
+          preferences.speechRate + 5,
+          abort.signal,
+        );
+      }
+    };
+    void warm().catch(error => {
+      if (!abort.signal.aborted)
+        addAppLog('HTTP TTS next chapter prefetch failed', error);
+    });
+    return () => abort.abort();
+  }, [warmNext, engine, upcomingSpeech, preferences.speechRate]);
   useEffect(() => {
     if (!requested || !engine || !focused || !paragraphs.length) return;
     let active = true;
@@ -81,7 +145,10 @@ export function ReadAloudSheet({
           if (completion.current) completion.current();
           else setRequested(false);
         }
-        if (next.status === 'error') setRequested(false);
+        if (next.status === 'error') {
+          setRequested(false);
+          if (paragraphSpeech) unavailable.current?.();
+        }
       },
     );
     controller.current = session;
@@ -100,6 +167,7 @@ export function ReadAloudSheet({
     engine,
     preferences.speechRate,
     chapterTitle,
+    chapterId,
     paragraphs,
     startIndex,
     focused,
@@ -163,6 +231,27 @@ export function ReadAloudSheet({
   );
   const paused = state.status === 'paused',
     running = requested && !['ended', 'error'].includes(state.status);
+  useImperativeHandle(playback, () => ({
+    toggle(first) {
+      if (!running) {
+        if (!engine || !paragraphs.length || first < 0) {
+          onUnavailable?.();
+          return;
+        }
+        setStartIndex(first);
+        start();
+        return;
+      }
+      const active = controller.current;
+      if (!active) return;
+      void (paused ? active.resume() : active.pause()).catch(error => {
+        if (controller.current !== active) return;
+        setState({ ...state, status: 'error', error: String(error) });
+        setRequested(false);
+        onUnavailable?.();
+      });
+    },
+  }));
   return (
     <InTreeSheet visible={visible} onDismiss={onDismiss}>
       <Text

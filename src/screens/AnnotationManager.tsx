@@ -110,7 +110,7 @@ export function AnnotationManager({
                 <BookmarkRow
                   key={item.id}
                   item={item}
-                  bookName={bookName(item.bookId)}
+                  bookName={item.bookName??bookName(item.bookId)}
                   open={() => open(item.bookId, item.chapterId)}
                   remove={() => {
                     removeBookmark(item.id);

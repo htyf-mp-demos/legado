@@ -7,7 +7,7 @@ export function estimatePageCapacity(
   const usableWidth = Math.max(80, width - 52);
   const usableHeight = Math.max(lineHeight, height - 150);
   const charactersPerLine = Math.max(
-    6,
+    1,
     Math.floor(usableWidth / (fontSize * 0.95)),
   );
   const lines = Math.max(1, Math.floor(usableHeight / lineHeight));
@@ -75,6 +75,13 @@ function paginatePlainText(
       const newline = text.lastIndexOf('\n', end);
       if (newline > start + size * 0.55) end = newline + 1;
     }
+    // A page can hold just one glyph at the maximum reader font size.
+    if (
+      end < text.length &&
+      /[\uD800-\uDBFF]/.test(text[end - 1]) &&
+      /[\uDC00-\uDFFF]/.test(text[end])
+    )
+      end += end - start === 1 ? 1 : -1;
     const raw = text.slice(start, end),
       // ContentProcessor already trims each paragraph before adding the
       // configured indent. Page slicing must retain that visible indentation.

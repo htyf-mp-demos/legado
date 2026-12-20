@@ -49,6 +49,8 @@ import { PageHeader } from './components/PageHeader';
 import { BottomSheetModalProvider } from '@gorhom/bottom-sheet';
 import { MineScreen } from './screens/MineScreen';
 import { AppHelp } from './screens/AppHelp';
+import {BookMemoSheet} from './components/BookMemoSheet';
+import {memoOwner} from './core/bookMemos';
 import { SourceIcon } from './components/SourceIcon';
 import { InTreeSheet } from './components/InTreeSheet';
 import { BookCover } from './components/BookCover';
@@ -82,6 +84,7 @@ import type { Book, Bookmark, Highlight, RootTab, SearchBook } from './types';
 import { SourceManager } from './screens/SourceManager';
 import { SourceEditor } from './screens/SourceEditor';
 import { ContentSearch } from './screens/ContentSearch';
+import { searchText, type SearchAnchor } from './core/contentSearchAnchor';
 import { locateContentSearchResult, type ContentMatch, type ContentSearchRequest, type ContentSearchSession } from './core/contentSearch';
 import { ReaderMenuConfigSheet } from './components/ReaderMenuConfigSheet';
 import { BookshelfView } from './components/BookshelfView';
@@ -105,7 +108,11 @@ import { BookSourceSwitch } from './screens/BookSourceSwitch';
 import { BookCache } from './screens/BookCache';
 import { AudioPlayer } from './screens/AudioPlayer';
 import { HttpTtsManager } from './screens/HttpTtsManager';
-import { ReadAloudSheet } from './components/ReadAloudSheet';
+import { ParagraphReader, ParagraphControls } from './components/ParagraphReader';
+import { paragraphReading, paragraphAt, paragraphProgress } from './core/paragraphReading';
+import { prepareContentSearchChapter, renderedSearchBody } from './core/contentSearchProcessor';
+import type { ReadAloudState } from './core/readAloud';
+import { ReadAloudSheet, type ParagraphPlayback } from './components/ReadAloudSheet';
 import { ReadAloudIcon } from './components/ReadAloudIcon';
 import { DictRuleManager } from './screens/DictRuleManager';
 import { RuleHighlightedText } from './components/RuleHighlightedText';
@@ -159,10 +166,11 @@ import { AppLogs } from './screens/AppLogs';
 import { ReadRecords } from './screens/ReadRecords';
 import { RemoteBooks } from './screens/RemoteBooks';
 import { AddBookByUrl } from './screens/AddBookByUrl';
+import {saveEditedBook} from './data/bookMetadataEdit';
 import { BookEditor } from './screens/BookEditor';
 import {
   loadReadRecords,
-  recordReadTime,
+  recordReadTime, readRecordBookId,
   selectLastReadBookId,
 } from './data/readRecords';
 import { AppThemeProvider, useAppTheme } from './theme/AppTheme';
@@ -198,7 +206,7 @@ import {
   readerBookmarkTarget,
   readerHighlightTarget,
   readerTocEntries,
-  reverseBookToc,
+  reverseBookToc, tocDisplayReversed, usesDocumentOutline,
 } from './core/readerToc';
 import { prefetchUpcomingChapters } from './core/chapterPrefetch';
 import { volumePageDirection } from './core/volumePaging';
@@ -216,6 +224,7 @@ import {
 } from './core/readerInfoTemplate';
 import {
   defaultReaderPreferences,
+  readerTitleWeight,
   loadReaderPreferences,
   normalizeReaderPreferences,
   readerPalette,
@@ -292,7 +301,7 @@ type RootStackParamList = {
   Book: { bookId: string };
   BookEditor: { bookId: string };
   Reader: { bookId: string; chapterIndex?: number; contentSearchRequest?: ContentSearchRequest };
-  ContentSearch: { bookId: string; session?: ContentSearchSession };
+  ContentSearch: { bookId: string; anchor?: SearchAnchor; session?: ContentSearchSession };
   Search: { query?: string; sourceUrl?: string } | undefined;
   Settings: undefined;
   Sources: undefined;
@@ -353,6 +362,7 @@ type RootStackParamList = {
   GeneralSettings: undefined;
   ReaderSettings: undefined;
   ReaderHelp: undefined;
+  MineMore: undefined;
   AppHelp: undefined;
   BookshelfTransfer: undefined;
   BookshelfManage: { groupId: string };
@@ -485,27 +495,9 @@ function Shell() {
                 redirected={startupRedirected}
                 open={bookId => navigation.navigate('Reader', { bookId })}
               />
-              {tab !== 'bookshelf' ? (
-                <PageHeader
-                  sourceTone
-                  title={t(
-                    tab === 'explore'
-                      ? 'explore'
-                      : tab === 'rss'
-                        ? 'subscriptions'
-                        : 'mine',
-                  )}
+              {tab !== 'bookshelf' && tab !== 'mine' ? (
+                <PageHeader sourceTone title={t(tab === 'explore' ? 'explore' : 'subscriptions')}
                   action={
-                    tab === 'mine' ? (
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={t('mineHelpTitle')}
-                        style={s.headerAction}
-                        onPress={() => navigation.navigate('AppHelp')}
-                      >
-                        <SourceIcon name="ic_help" color={colors.toolbarText} />
-                      </Pressable>
-                    ) : (
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={t('search')}
@@ -530,7 +522,6 @@ function Shell() {
                           />
                         </Svg>
                       </Pressable>
-                    )
                   }
                 />
               ) : null}
@@ -728,8 +719,8 @@ function Shell() {
           <BookEditor
             book={books.find(item => item.id === route.params.bookId)}
             back={() => navigation.goBack()}
-            saved={book => {
-              update(book);
+            saved={(book,sync,before) => {
+              saveEditedBook(before,book,sync);
               navigation.goBack();
             }}
           />
@@ -741,7 +732,7 @@ function Shell() {
             book={books.find(x => x.id === route.params.bookId)}
             initialChapterIndex={route.params.chapterIndex}
             contentSearchRequest={route.params.contentSearchRequest}
-            openContentSearch={session => navigation.navigate('ContentSearch', { bookId: route.params.bookId, session })}
+            openContentSearch={(session, anchor) => navigation.navigate('ContentSearch', { bookId: route.params.bookId, session, anchor })}
             back={() => navigation.goBack()}
             update={update}
             openReviews={(chapterIndex, paragraphIndex) =>
@@ -778,7 +769,7 @@ function Shell() {
       </Stack.Screen>
       <Stack.Screen name="ContentSearch">
         {({ navigation, route }) => <ContentSearch
-          book={books.find(item => item.id === route.params.bookId)} initialSession={route.params.session}
+          book={books.find(item => item.id === route.params.bookId)} initialSession={route.params.session} anchor={route.params.anchor}
           back={() => navigation.goBack()}
           select={session => navigation.popTo('Reader', { bookId: route.params.bookId, contentSearchRequest: { ...session, requestId: Date.now() } }, { merge: true })}
         />}
@@ -909,6 +900,7 @@ function Shell() {
       <Stack.Screen name="Sources">
         {({ navigation }) => (
           <SourceManager
+            books={books}
             back={() => navigation.goBack()}
             edit={sourceUrl =>
               navigation.navigate('SourceEditor', { sourceUrl })
@@ -1173,10 +1165,11 @@ function Shell() {
       </Stack.Screen>
       <Stack.Screen name="ReadRecords">
         {({ navigation }) => (
-          <ReadRecords
+          <ReadRecords books={books} onFocus={refresh => navigation.addListener('focus', refresh)}
             back={() => navigation.goBack()}
             open={record => {
-              const book = books.find(item => item.name === record.bookName);
+              const id=readRecordBookId(record,books);
+              const book = books.find(item => item.id===id);
               if (book) navigation.navigate(bookReadingScreen(book), { bookId: book.id });
               else navigation.navigate('Search', { query: record.bookName });
             }}
@@ -1314,6 +1307,9 @@ function Shell() {
       </Stack.Screen>
       <Stack.Screen name="ReaderHelp">
         {({ navigation }) => <ReaderHelp back={() => navigation.goBack()} />}
+      </Stack.Screen>
+      <Stack.Screen name="MineMore">
+        {({ navigation }) => <MineScreen navigate={screen => navigation.navigate(screen)} more back={() => navigation.goBack()} />}
       </Stack.Screen>
       <Stack.Screen name="About">
         {({ navigation }) => (
@@ -1728,7 +1724,7 @@ type ReaderProps = {
   book?: Book;
   initialChapterIndex?: number;
   contentSearchRequest?: ContentSearchRequest;
-  openContentSearch: (session?: ContentSearchSession) => void;
+  openContentSearch: (session?: ContentSearchSession, anchor?: SearchAnchor) => void;
   back: () => void;
   update: (b: Book, before?: Book) => void;
   openReviews: (chapterIndex: number, paragraphIndex?: number) => void;
@@ -1783,6 +1779,9 @@ function ReaderContent({
   const focused = useIsFocused();
   useBookVisit(book?.id);
   const [controls, setControls] = useState(true),
+    [speechState, setSpeechState] = useState<ReadAloudState>(),
+    playback = useRef<ParagraphPlayback>(null),
+    [memoOpen,setMemoOpen]=useState(false),
     [readAloudVisible, setReadAloudVisible] = useState(false),
     [readerToolsVisible, setReaderToolsVisible] = useState(false),
     [quickStyleVisible, setQuickStyleVisible] = useState(false),
@@ -1801,7 +1800,7 @@ function ReaderContent({
         book?.chapters ?? [],
         initialChapterIndex ?? book?.currentChapterIndex ?? 0,
         book?.tocExpanded !== false,
-        book?.reverseToc === true,
+        !usesDocumentOutline(book) && book.reverseToc === true,
       ),
     ),
     [contentSearchSession, setContentSearchSession] = useState<ContentSearchSession>(),
@@ -1901,7 +1900,11 @@ function ReaderContent({
     nextPageRef = useRef<() => void>(() => undefined),
     pageMotion = useRef(new Animated.Value(1)).current,
     pageDirection = useRef<1 | -1>(1),
-    prefs = readerPreferencesForAppTheme(storedPrefs, appPreferences.themeMode),
+    themed = readerPreferencesForAppTheme(storedPrefs, appPreferences.themeMode),
+    paragraphMode = themed.paragraphReadMode && book.sourceType !== 2,
+    // RN lineHeight is absolute. Do not overwrite the saved spacing or page profile.
+    prefs: ReaderPreferences = { ...themed, mode: paragraphMode ? 'scroll' : themed.mode,
+      lineHeight: Math.max(themed.lineHeight, Math.ceil(themed.fontSize * 1.2)) },
     pageColumns =
       prefs.mode === 'page'
         ? readerPageColumns(prefs.doublePageMode, window.width, window.height)
@@ -1925,13 +1928,17 @@ function ReaderContent({
   useReaderSourceChange(book, onReaderSourceChange);
   const mangaSpecialUi =
       book?.sourceType === 2 && loadGeneralPreferences().showMangaUi,
-    mangaHorizontal = mangaSpecialUi ? prefs.mangaHorizontal : true;
+    mangaHorizontal = mangaSpecialUi ? prefs.mangaHorizontal : true,
+    mangaReversed = mangaSpecialUi && mangaHorizontal && prefs.mangaRightToLeft;
   const resetScreenTimeout = useReaderKeepAwake(
     focused && !!book,
     mangaSpecialUi && prefs.mangaAutoScroll ? -1 : prefs.screenTimeoutSeconds,
     () => Alert.alert(t('readerScreenTimeoutError')),
   );
   const progressSyncRef = useRef({ book, index });
+  useEffect(() => {
+    if (paragraphMode) setControls(false);
+  }, [paragraphMode]);
   const handledContentSearchRequest = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (!focused || !contentSearchRequest || handledContentSearchRequest.current === contentSearchRequest.requestId) return;
@@ -2092,21 +2099,24 @@ function ReaderContent({
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
-    if (!book) return;
-    let activeSince = Date.now();
-    const subscription = AppState.addEventListener('change', state => {
-      const now = Date.now();
-      if (state === 'active') activeSince = now;
-      else if (activeSince) {
-        recordReadTime(book, now - activeSince, now);
-        activeSince = 0;
-      }
-    });
-    return () => {
-      subscription.remove();
-      if (activeSince) recordReadTime(book, Date.now() - activeSince);
+    if (!focused || !book) return;
+    let activeSince = AppState.currentState==='background' || AppState.currentState==='inactive' ? 0 : Date.now();
+    const finish = () => {
+      if(!activeSince)return;
+      const now=Date.now(), {book:live,index:current}=progressSyncRef.current;
+      const latest=live.id===book.id && live.name===book.name && live.author===book.author
+        ? {...live, currentChapterIndex:current,chapterTitle:live.chapters?.[current]?.title??live.chapterTitle}:book;
+      const cursor=readingPosition.current?.snapshot();
+      recordReadTime(cursor && latest.chapters?.[latest.currentChapterIndex??0]?.id===cursor.chapterId
+        ? {...latest,readingPosition:cursor}:latest,now-activeSince,now);
+      activeSince=0;
     };
-  }, [book?.author, book?.id, book?.name]);
+    const subscription=AppState.addEventListener('change',state=>{
+      if(state==='active'){if(!activeSince)activeSince=Date.now();}
+      else finish();
+    });
+    return ()=>{subscription.remove();finish();};
+  }, [focused,book.id,book.name,book.author]);
   useEffect(() => {
     mangaOffset.current = 0;
     mangaAutoAdvanced.current = false;
@@ -2299,7 +2309,8 @@ function ReaderContent({
     )
       return;
     const preferences = loadGeneralPreferences();
-    if (!preferences.preDownloadNum) return;
+    const lookahead = paragraphMode && !!speechState;
+    if (!preferences.preDownloadNum && !lookahead) return;
     let active = true;
     void loadSources()
       .then(sources => {
@@ -2308,7 +2319,7 @@ function ReaderContent({
         return prefetchUpcomingChapters(
           book,
           index,
-          preferences.preDownloadNum,
+          Math.max(lookahead ? 1 : 0, preferences.preDownloadNum),
           preferences.threadCount,
           (chapter, chapterIndex) =>
             loadChapterPayload(source, {
@@ -2333,7 +2344,7 @@ function ReaderContent({
     return () => {
       active = false;
     };
-  }, [book, index, update]);
+  }, [book, index, update, paragraphMode, !!speechState]);
   const allChapters = book.chapters?.length
       ? book.chapters
       : [
@@ -2414,7 +2425,8 @@ function ReaderContent({
         displayChapterTitle(item.title, prefs.chineseConverterType, tocUseReplace ? titleReplacements : undefined),
       {
         collapsedVolumeIds: collapsedTocVolumes,
-        reverseOrder: book.reverseToc === true,
+        reverseOrder: !usesDocumentOutline(book) && book.reverseToc === true,
+        reverseDisplay: tocDisplayReversed(book),
       },
     ),
     visibleBookmarks = filterReaderBookmarks(bookmarks, tocQuery),
@@ -2433,6 +2445,16 @@ function ReaderContent({
     scrollDisplayContent = prefs.adaptSpecialStyle
       ? stripSpecialPageBreaks(displayContent)
       : displayContent,
+    paragraphData = useMemo(() => paragraphMode ? paragraphReading(replacedTitle, scrollDisplayContent) : undefined,
+      [paragraphMode, replacedTitle, scrollDisplayContent]),
+    upcoming = chapters[index + 1],
+    upcomingSpeech = useMemo(() => {
+      if (!paragraphMode || !speechState || !upcoming?.content) return;
+      const next = prepareContentSearchChapter(book, upcoming, index + 1, prefs, effectiveReplaceRules, replacementPolicy.enabled);
+      const body = renderedSearchBody(book, next, prefs);
+      return paragraphReading(next.displayTitle, prefs.adaptSpecialStyle ? stripSpecialPageBreaks(body) : body).speech;
+    }, [paragraphMode, !!speechState, upcoming, index, storedPrefs, replaceRules, book.manualReplaceRuleIds,
+      replacementPolicy.enabled, book.deleteRubyTag, book.deleteHeadingTag, book.reSegment, book.name, book.origin]),
     pageRanges = paginateTextRanges(
       displayContent,
       pageCapacity,
@@ -2667,6 +2689,7 @@ function ReaderContent({
       else
         saveBookmark({
           id: bookmarkId,
+          bookName:book.name,bookAuthor:book.author,
           bookId: book.id,
           chapterId: chapter.id,
           chapterTitle: chapter.title,
@@ -2983,7 +3006,9 @@ function ReaderContent({
       return;
     }
     const position = locateContentSearchResult(replacedTitle, displayContent, pendingContentSearch, prefs.paragraphIndent, prefs.adaptSpecialStyle);
-    persistChapter(index, 'start', position);
+    if (position === undefined || (pendingContentSearch.anchor && chapter.id !== pendingContentSearch.chapterId)) {
+      void jssdk.showToast({ type: 'info', title: t('contentSearchResultUnavailable') });
+    } else persistChapter(index, 'start', position);
     setPendingContentSearch(undefined);
   }, [focused, pendingContentSearch, index, replacedTitle, displayContent, prefs.paragraphIndent, prefs.adaptSpecialStyle]);
   return (
@@ -3015,9 +3040,9 @@ function ReaderContent({
       <BookCatalogueStatus state={catalogue} />
       {chapter.content.trim() &&
       book.sourceType !== 2 &&
-      readerContentSegments(displayContent).every(
+      (paragraphMode || readerContentSegments(displayContent).every(
         segment => segment.type === 'text',
-      ) ? (
+      )) ? (
         <ReaderPositionBridge
           key={JSON.stringify([book.id, book.origin, book.bookUrl, chapter.id])}
           ref={readingPosition}
@@ -3026,6 +3051,7 @@ function ReaderContent({
           title={replacedTitle}
           text={prefs.mode === 'scroll' ? scrollDisplayContent : displayContent}
           pageText={displayContent}
+          paragraphItems={paragraphData?.items}
           indent={prefs.paragraphIndent}
           honorSpecialPageBreaks={prefs.adaptSpecialStyle}
           mode={prefs.mode}
@@ -3033,7 +3059,7 @@ function ReaderContent({
           columns={pageColumns}
           ranges={pageRanges}
           layoutKey={JSON.stringify([
-            prefs.mode,
+            prefs.mode, paragraphMode,
             displayContent,
             pageCapacity,
             pageColumns,
@@ -3048,13 +3074,13 @@ function ReaderContent({
             prefs.contentInsetVertical,
             prefs.paragraphSpacing,
           ])}
-          contentTop={64 + prefs.contentInsetVertical}
+          contentTop={(paragraphMode ? 0 : 64) + prefs.contentInsetVertical}
           setPageIndex={setPageIndex}
           scrollTo={y => textScroll.current?.scrollTo({ y, animated: false })}
           commit={update}
         />
       ) : null}
-      {prefs.showReaderHeader ? (
+      {!paragraphMode && prefs.showReaderHeader ? (
         <ReaderInfoRow
           templates={[
             prefs.headerLeftTemplate,
@@ -3074,7 +3100,7 @@ function ReaderContent({
           ]}
         />
       ) : null}
-      {prefs.showReaderFooter ? (
+      {!paragraphMode && prefs.showReaderFooter ? (
         <ReaderInfoRow
           templates={[
             prefs.footerLeftTemplate,
@@ -3104,6 +3130,7 @@ function ReaderContent({
             : undefined,
         ]}
         onTouchStart={event => {
+          if (paragraphMode) return;
           const touches = event.nativeEvent.touches;
           if (prefs.twoFingerReplacePreview && touches.length === 2) {
             replacePreviewGesture.current = true;
@@ -3160,6 +3187,7 @@ function ReaderContent({
           setPullBookmarkPageOffset(pullBookmarkOffset(deltaY, window.height));
         }}
         onTouchEnd={event => {
+          if (paragraphMode && chapter.content) return;
           if (replacePreviewGesture.current) {
             if (replacePreviewTimer.current)
               clearTimeout(replacePreviewTimer.current);
@@ -3230,7 +3258,7 @@ function ReaderContent({
         ) : book.sourceType === 2 ? (
           <View style={s.flex}>
             {!mangaSpecialUi || !prefs.disableMangaTitle ? (
-              <Text style={[s.chapter, { color: palette.foreground }]}>
+              <Text style={[s.chapter, { color: palette.foreground, fontWeight: readerTitleWeight(prefs), fontSize: prefs.fontSize + 5 }]}>
                 {replacedTitle}
               </Text>
             ) : null}
@@ -3238,8 +3266,10 @@ function ReaderContent({
               ref={mangaScroll}
               key={chapter.id}
               horizontal={mangaHorizontal}
+              // Preserve logical offsets, taps and cache indexes when flipping the horizontal axis.
+              style={mangaReversed && s.mangaReverse}
               pagingEnabled={
-                mangaHorizontal && (!mangaSpecialUi || !prefs.mangaAutoScroll)
+                mangaHorizontal && (!mangaSpecialUi || (!prefs.mangaAutoScroll && !prefs.disableHorizontalPageSnap))
               }
               onContentSizeChange={(width, height) => {
                 mangaExtent.current = mangaHorizontal ? width : height;
@@ -3261,6 +3291,7 @@ function ReaderContent({
                 <MangaImage
                   key={`${uri}:${imageIndex}`}
                   uri={uri}
+                  reversed={mangaReversed}
                   index={imageIndex}
                   bookId={book.id}
                   headers={mangaHeaders}
@@ -3291,12 +3322,20 @@ function ReaderContent({
                 />
               ))}
               {!mangaImages.length ? (
-                <Text style={{ color: palette.foreground }}>
+                <Text style={[{ color: palette.foreground }, mangaReversed && s.mangaReverse]}>
                   {t('noMangaImages')}
                 </Text>
               ) : null}
             </ScrollView>
           </View>
+        ) : paragraphData ? (
+          <ParagraphReader key={JSON.stringify([chapter.id, window.width, window.height, prefs.fontSize, prefs.lineHeight,
+              prefs.contentInsetVertical, prefs.contentInsetHorizontal, prefs.paragraphSpacing, prefs.letterSpacing, prefs.textBold])}
+            items={paragraphData.items} prefs={prefs} foreground={palette.foreground}
+            spoken={speechState && ['playing', 'paused'].includes(speechState.status) ? speechState.paragraph : undefined}
+            scroll={textScroll} position={readingPosition} menu={() => setControls(value => !value)}
+            headers={mangaHeaders} preview={setPreviewReaderImage} openLink={setPendingReaderLink}
+            titleInset={window.width - safeLayout.right - safeLayout.topRight} />
         ) : prefs.mode === 'scroll' ? (
           <ScrollView
             ref={textScroll}
@@ -3337,7 +3376,7 @@ function ReaderContent({
               context={`${book.name} ${book.origin ?? ''}`}
               highlightActionTrigger={prefs.highlightActionTrigger}
               onHighlightRule={setActiveHighlightRule}
-              style={[s.chapter, { color: palette.foreground }]}
+              style={[s.chapter, { color: palette.foreground, fontWeight: readerTitleWeight(prefs), fontSize: prefs.fontSize + 5 }]}
             />
             {scrollDisplayContent
               .split(/\n+/)
@@ -3458,7 +3497,7 @@ function ReaderContent({
               context={`${book.name} ${book.origin ?? ''}`}
               highlightActionTrigger={prefs.highlightActionTrigger}
               onHighlightRule={setActiveHighlightRule}
-              style={[s.chapter, { color: palette.foreground }]}
+              style={[s.chapter, { color: palette.foreground, fontWeight: readerTitleWeight(prefs), fontSize: prefs.fontSize + 5 }]}
             />
             <View style={pageColumns === 2 ? s.readerSpread : s.flex}>
               {Array.from({ length: pageColumns }, (_, column) => {
@@ -3512,6 +3551,16 @@ function ReaderContent({
           </Animated.View>
         )}
       </View>
+      {paragraphData && !controls ? <ParagraphControls prefs={prefs} color={palette.foreground}
+        progress={paragraphProgress(index, chapters.length, Math.min(pageIndex, pages.length - 1), pages.length)}
+        playing={speechState?.status === 'playing' || speechState?.status === 'loading'}
+        previous={index > 0 ? () => persistChapter(index - 1) : undefined}
+        next={index + 1 < chapters.length ? () => persistChapter(index + 1) : undefined}
+        toggle={() => {
+          const at = paragraphAt(paragraphData.items, readingPosition.current?.snapshot().position ?? 0);
+          const first = paragraphData.items.slice(Math.max(0, at)).find(item => item.speechIndex !== undefined);
+          playback.current?.toggle(first?.speechIndex ?? -1);
+        }} /> : null}
       {chapterTransition ? (
         <View
           accessibilityLiveRegion="polite"
@@ -3836,6 +3885,14 @@ function ReaderContent({
                 {t('readerSettings')}
               </Text>
             </Pressable>
+            {themed.showBookMemo ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={t('bookMemo')}
+                style={({ pressed }) => [s.readerMainAction,pressed && s.readerActionPressed]}
+                onPress={() => setMemoOpen(true)}>
+                <SourceIcon name="ic_edit" color={readerChrome.foreground} size={20} />
+                <Text numberOfLines={1} style={{color:readerChrome.foreground,fontSize:11}}>{t('bookMemo')}</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t('nextChapter')}
@@ -3905,7 +3962,15 @@ function ReaderContent({
           </View>
         </>
       ) : null}
+      {memoOpen ? <BookMemoSheet key={memoOwner(book)} url={memoOwner(book)}
+        close={()=>setMemoOpen(false)} openLink={setPendingReaderLink} /> : null}
       <ReadAloudSheet
+        chapterId={chapter.id}
+        playback={playback}
+        onPlayback={setSpeechState}
+        paragraphSpeech={paragraphData?.speech}
+        upcomingSpeech={upcomingSpeech}
+        onUnavailable={() => setReadAloudVisible(true)}
         visible={readAloudVisible}
         focused={focused}
         onDismiss={() => setReadAloudVisible(false)}
@@ -3997,7 +4062,10 @@ function ReaderContent({
           style={s.readerToolAction}
           onPress={() => {
             setReaderToolsVisible(false);
-            leaveFor(() => openContentSearch(contentSearchSession));
+            const cursor = readingPosition.current?.snapshot();
+            const anchor = cursor?.chapterId === chapter.id && chapter.content
+              ? searchText(index, replacedTitle, displayContent).capture(cursor.position) : undefined;
+            leaveFor(() => openContentSearch(contentSearchSession, anchor));
           }}
         >
           <Text style={{ color: colors.text }}>{t('contentSearch')}</Text>
@@ -4207,26 +4275,14 @@ function ReaderContent({
         {tocTab === 'toc' ? (
           <View style={s.tocActions}>
             <Pressable
-              accessibilityRole="button"
+              accessibilityRole="checkbox"
+              accessibilityLabel={t('reverseToc')}
+              accessibilityState={{ checked: tocDisplayReversed(book) }}
               style={s.tocAction}
               disabled={(book.chapters?.length ?? 0) < 2}
-              onPress={() => {
-                const next = reverseBookToc(book, index),
-                  nextIndex = next.currentChapterIndex ?? 0;
-                setIndex(nextIndex);
-                setPageIndex(0);
-                setCollapsedTocVolumes(
-                  defaultCollapsedVolumeIds(
-                    next.chapters ?? [],
-                    nextIndex,
-                    next.tocExpanded !== false,
-                    next.reverseToc === true,
-                  ),
-                );
-                update(next);
-              }}
+              onPress={() => update(reverseBookToc(book))}
             >
-              <Text style={{ color: colors.primary }}>{t('reverseToc')}</Text>
+              <Text style={{ color: colors.primary }}>{tocDisplayReversed(book) ? '☑' : '☐'}　{t('reverseToc')}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="checkbox"
@@ -4239,7 +4295,7 @@ function ReaderContent({
                     chapters,
                     index,
                     expanded,
-                    book.reverseToc === true,
+                    !usesDocumentOutline(book) && book.reverseToc === true,
                   ),
                 );
                 update({
@@ -4628,6 +4684,13 @@ function ReaderContent({
                   onValueChange={mangaHorizontal => change({ mangaHorizontal })}
                 />
               </View>
+              {mangaHorizontal ? (['mangaRightToLeft', 'disableHorizontalPageSnap'] as const).map(key => (
+                <View key={key} style={s.readerSwitch}>
+                  <Text style={s.flex}>{t(key)}</Text>
+                  <Switch accessibilityLabel={t(key)} value={prefs[key]}
+                    onValueChange={value => change({ [key]: value })} />
+                </View>
+              )) : null}
               <View style={s.readerSwitch}>
                 <Text>{t('hideMangaTitle')}</Text>
                 <Switch
@@ -6393,6 +6456,7 @@ const s = StyleSheet.create({
   readerInfoFooter: { bottom: 4 },
   readerInfoText: { flex: 1, opacity: 0.72 },
   mangaContent: { alignItems: 'center' },
+  mangaReverse: { transform: [{ scaleX: -1 }] },
   readerSwitch: {
     minHeight: 52,
     flexDirection: 'row',

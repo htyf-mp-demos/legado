@@ -10,6 +10,9 @@ import {
 } from 'react-native';
 import { useIsFocused } from '@react-navigation/native';
 import jssdk from '@htyf-mp/js-sdk';
+import { PageHeader } from '../components/PageHeader';
+import { LegadoReleaseSheet } from '../components/LegadoReleaseSheet';
+import { loadMineMoreItems, saveMineMoreItems } from '../data/minePreferences';
 import { SourceIcon, type SourceIconName } from '../components/SourceIcon';
 import { InTreeSheet } from '../components/InTreeSheet';
 import { useAppTheme } from '../theme/AppTheme';
@@ -31,6 +34,8 @@ import {
 } from '../data/mcpService';
 
 export type MineDestination =
+  | 'AppHelp'
+  | 'MineMore'
   | 'Sources'
   | 'AutoTasks'
   | 'TxtTocRules'
@@ -48,7 +53,11 @@ export type MineDestination =
 /** pref_main.xml order and view_preference.xml spacing, with real foreground service state. */
 export function MineScreen({
   navigate,
+  more = false,
+  back,
 }: {
+  more?: boolean;
+  back?: () => void;
   navigate: (screen: MineDestination) => void;
 }) {
   const { colors, t, preferences, setPreferences } = useAppTheme();
@@ -58,6 +67,10 @@ export function MineScreen({
   const [mcp, setMcp] = useState({ running: false, url: '' });
   const [pending, setPending] = useState<'web' | 'mcp' | undefined>();
   const [error, setError] = useState('');
+  const [selection, setSelection] = useState(loadMineMoreItems);
+  const [draft, setDraft] = useState<string[]>();
+  const [menu, setMenu] = useState(false);
+  const [channel, setChannel] = useState<'release' | 'beta'>();
   const [themeMenu, setThemeMenu] = useState(false);
   const sync = useCallback(async () => {
     const values = await Promise.all([
@@ -70,6 +83,7 @@ export function MineScreen({
   }, []);
   useEffect(() => {
     if (!focused) return;
+    setSelection(loadMineMoreItems());
     void sync().catch(e => setError(String(e)));
     const listener = AppState.addEventListener('change', state => {
       if (state === 'active') void sync().catch(e => setError(String(e)));
@@ -115,21 +129,32 @@ export function MineScreen({
       press={() => navigate(destination)}
     />
   );
-  return (
-    <View style={s.flex}>
-      <ScrollView contentContainerStyle={s.content}>
-        {entry(
-          'ic_cfg_source',
-          t('sourceManagement'),
-          t('mineSourceSummary'),
-          'Sources',
-        )}
-        {entry(
-          'ic_auto_page',
-          t('autoTasks'),
-          t('mineTaskSummary'),
-          'AutoTasks',
-        )}
+  // pref_main.xml order is shared by the selection dialog and both route projections.
+  const entries = [
+    {
+      id: 'bookSourceManage',
+      group: 0,
+      row: entry(
+        'ic_cfg_source',
+        t('sourceManagement'),
+        t('mineSourceSummary'),
+        'Sources',
+      ),
+    },
+    {
+      id: 'autoTaskManage',
+      group: 0,
+      row: entry(
+        'ic_auto_page',
+        t('autoTasks'),
+        t('mineTaskSummary'),
+        'AutoTasks',
+      ),
+    },
+    {
+      id: 'autoTaskService',
+      group: 0,
+      row: (
         <PreferenceRow
           icon="ic_auto_page"
           title={t('mineTaskService')}
@@ -140,30 +165,54 @@ export function MineScreen({
             if (enabled) void runDueAutoTasks().catch(e => setError(String(e)));
           }}
         />
-        {entry(
-          'ic_cfg_source',
-          t('txtTocRules'),
-          t('mineTocSummary'),
-          'TxtTocRules',
-        )}
-        {entry(
-          'ic_cfg_replace',
-          t('mineReplaceTitle'),
-          t('mineReplaceSummary'),
-          'ReplaceRules',
-        )}
-        {entry(
-          'ic_translate',
-          t('mineDictTitle'),
-          t('mineDictSummary'),
-          'DictRules',
-        )}
+      ),
+    },
+    {
+      id: 'txtTocRuleManage',
+      group: 0,
+      row: entry(
+        'ic_cfg_source',
+        t('txtTocRules'),
+        t('mineTocSummary'),
+        'TxtTocRules',
+      ),
+    },
+    {
+      id: 'replaceManage',
+      group: 0,
+      row: entry(
+        'ic_cfg_replace',
+        t('mineReplaceTitle'),
+        t('mineReplaceSummary'),
+        'ReplaceRules',
+      ),
+    },
+    {
+      id: 'dictRuleManage',
+      group: 0,
+      row: entry(
+        'ic_translate',
+        t('mineDictTitle'),
+        t('mineDictSummary'),
+        'DictRules',
+      ),
+    },
+    {
+      id: 'themeMode',
+      group: 0,
+      row: (
         <PreferenceRow
           icon="ic_cfg_theme"
           title={t('mineThemeTitle')}
           summary={t('mineThemeSummary')}
           press={() => setThemeMenu(true)}
         />
+      ),
+    },
+    {
+      id: 'webService',
+      group: 0,
+      row: (
         <PreferenceRow
           icon="ic_cfg_web"
           title={t('localWebService')}
@@ -177,6 +226,12 @@ export function MineScreen({
           change={value => void toggleServer('web', value)}
           longPress={() => navigate('LocalWebService')}
         />
+      ),
+    },
+    {
+      id: 'mcpService',
+      group: 0,
+      row: (
         <PreferenceRow
           icon="ic_cfg_web"
           title={t('mcpService')}
@@ -190,6 +245,135 @@ export function MineScreen({
           change={value => void toggleServer('mcp', value)}
           longPress={() => navigate('LocalWebService')}
         />
+      ),
+    },
+    {
+      id: 'web_dav_setting',
+      group: 1,
+      row: entry(
+        'ic_cfg_backup',
+        t('backupRestore'),
+        t('mineBackupSummary'),
+        'Backup',
+      ),
+    },
+    {
+      id: 'theme_setting',
+      group: 1,
+      row: entry(
+        'ic_cfg_theme',
+        t('mineThemeSettings'),
+        t('mineThemeSettingsSummary'),
+        'Appearance',
+      ),
+    },
+    {
+      id: 'setting',
+      group: 1,
+      row: entry(
+        'ic_cfg_other',
+        t('mineOtherSettings'),
+        t('mineOtherSettingsSummary'),
+        'GeneralSettings',
+      ),
+    },
+    {
+      id: 'bookmark',
+      group: 2,
+      row: entry(
+        'ic_bookmark',
+        t('mineBookmarks'),
+        t('mineBookmarksSummary'),
+        'Annotations',
+      ),
+    },
+    {
+      id: 'readRecord',
+      group: 2,
+      row: entry(
+        'ic_history',
+        t('readRecords'),
+        t('mineReadSummary'),
+        'ReadRecords',
+      ),
+    },
+    {
+      id: 'fileManage',
+      group: 2,
+      row: entry(
+        'ic_folder_outline',
+        t('fileManager'),
+        t('mineFilesSummary'),
+        'FileManager',
+      ),
+    },
+    {
+      id: 'about',
+      group: 2,
+      row: entry('ic_cfg_about', t('about'), '', 'About'),
+    },
+    {
+      id: 'check_update',
+      group: 2,
+      row: (
+        <PreferenceRow
+          icon="ic_download"
+          title={t('mineCheckUpdate')}
+          press={() => setChannel('release')}
+        />
+      ),
+    },
+    {
+      id: 'check_beta_update',
+      group: 2,
+      row: (
+        <PreferenceRow
+          icon="ic_download"
+          title={t('mineCheckBeta')}
+          press={() => setChannel('beta')}
+        />
+      ),
+    },
+  ];
+  const visible = entries.filter(item => selection.includes(item.id) === more);
+  return (
+    <View style={s.flex}>
+      <PageHeader
+        sourceTone
+        title={t(more ? 'readerMenuMore' : 'mine')}
+        onBack={back}
+        action={
+          more ? undefined : (
+            <View style={{ flexDirection: 'row' }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('mineHelpTitle')}
+                style={s.headerAction}
+                onPress={() => navigate('AppHelp')}
+              >
+                <SourceIcon name="ic_help" color={colors.toolbarText} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={t('readerMenuMore')}
+                style={s.headerAction}
+                onPress={() => setMenu(true)}
+              >
+                <SourceIcon name="ic_more_vert" color={colors.toolbarText} />
+              </Pressable>
+            </View>
+          )
+        }
+      />
+      <ScrollView contentContainerStyle={s.content}>
+        {visible.map(({ id, group, row }, index) => (
+          <View key={id}>
+            {group > 0 && visible[index - 1]?.group !== group ? (
+              <Category title={t(group === 1 ? 'settings' : 'mineOthers')} />
+            ) : null}
+            {row}
+          </View>
+        ))}
         {error ? (
           <Text
             accessibilityRole="alert"
@@ -198,58 +382,94 @@ export function MineScreen({
             {error}
           </Text>
         ) : null}
-        <Category title={t('settings')} />
-        {entry(
-          'ic_cfg_backup',
-          t('backupRestore'),
-          t('mineBackupSummary'),
-          'Backup',
-        )}
-        {entry(
-          'ic_cfg_theme',
-          t('mineThemeSettings'),
-          t('mineThemeSettingsSummary'),
-          'Appearance',
-        )}
-        {entry(
-          'ic_cfg_other',
-          t('mineOtherSettings'),
-          t('mineOtherSettingsSummary'),
-          'GeneralSettings',
-        )}
-        <Category title={t('mineOthers')} />
-        {entry(
-          'ic_bookmark',
-          t('mineBookmarks'),
-          t('mineBookmarksSummary'),
-          'Annotations',
-        )}
-        {entry(
-          'ic_history',
-          t('readRecords'),
-          t('mineReadSummary'),
-          'ReadRecords',
-        )}
-        {entry(
-          'ic_folder_outline',
-          t('fileManager'),
-          t('mineFilesSummary'),
-          'FileManager',
-        )}
-        {entry('ic_cfg_about', t('about'), '', 'About')}
-        <PreferenceRow
-          icon="ic_exit"
-          title={t('mineExit')}
-          press={() => {
-            void jssdk
-              .closeApp()
-              .then(closed => {
-                if (!closed) setError(t('mineExitUnavailable'));
-              })
-              .catch(() => setError(t('mineExitUnavailable')));
-          }}
-        />
+        {!more ? (
+          <>
+            <PreferenceRow
+              icon="ic_exit"
+              title={t('mineExit')}
+              press={() => {
+                void jssdk
+                  .closeApp()
+                  .then(closed => {
+                    if (!closed) setError(t('mineExitUnavailable'));
+                  })
+                  .catch(() => setError(t('mineExitUnavailable')));
+              }}
+            />
+            <PreferenceRow
+              icon="ic_more_vert"
+              title={t('readerMenuMore')}
+              press={() => navigate('MineMore')}
+            />
+          </>
+        ) : null}
       </ScrollView>
+      <LegadoReleaseSheet
+        channel={channel}
+        dismiss={() => setChannel(undefined)}
+      />
+      <InTreeSheet visible={menu} onDismiss={() => setMenu(false)}>
+        <Pressable
+          accessibilityRole="button"
+          style={s.themeChoice}
+          onPress={() => {
+            setMenu(false);
+            setDraft(selection);
+          }}
+        >
+          <Text style={{ color: colors.text }}>{t('customizeMy')}</Text>
+        </Pressable>
+      </InTreeSheet>
+      <InTreeSheet visible={!!draft} onDismiss={() => setDraft(undefined)}>
+        <Text
+          accessibilityRole="header"
+          style={[s.menuTitle, { color: colors.text }]}
+        >
+          {t('myMoreItems')}
+        </Text>
+        {draft &&
+          entries.map(({ id, row }) => {
+            const checked = draft.includes(id);
+            return (
+              <Pressable
+                key={id}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked }}
+                accessibilityLabel={row.props.title}
+                style={s.themeChoice}
+                onPress={() =>
+                  setDraft(
+                    checked ? draft.filter(key => key !== id) : [...draft, id],
+                  )
+                }
+              >
+                <Text style={{ color: colors.accent }}>
+                  {checked ? '☑' : '☐'}
+                </Text>
+                <Text style={{ color: colors.text }}>{row.props.title}</Text>
+              </Pressable>
+            );
+          })}
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+          <Pressable
+            accessibilityRole="button"
+            style={s.themeChoice}
+            onPress={() => setDraft(undefined)}
+          >
+            <Text style={{ color: colors.primary }}>{t('cancel')}</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            style={s.themeChoice}
+            onPress={() => {
+              if (draft) setSelection(saveMineMoreItems(draft));
+              setDraft(undefined);
+            }}
+          >
+            <Text style={{ color: colors.primary }}>{t('confirm')}</Text>
+          </Pressable>
+        </View>
+      </InTreeSheet>
       <InTreeSheet visible={themeMenu} onDismiss={() => setThemeMenu(false)}>
         <Text
           accessibilityRole="header"
@@ -349,6 +569,12 @@ function PreferenceRow({
   );
 }
 const s = StyleSheet.create({
+  headerAction: {
+    minWidth: 44,
+    minHeight: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   flex: { flex: 1 },
   content: { paddingBottom: 16 },
   row: {

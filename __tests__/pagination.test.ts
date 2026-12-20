@@ -44,3 +44,8 @@ test('hides newpage control markers in scrolling special-style mode', () => {
     '正文里的[newpage]不处理',
   );
 });
+
+test('100 point text fits a narrow page without splitting supplementary characters', () => {
+  expect(estimatePageCapacity(320, 510, 100, 120)).toBe(6);
+  expect(paginateText('甲𠮷乙', 1)).toEqual(['甲','𠮷','乙']);
+});

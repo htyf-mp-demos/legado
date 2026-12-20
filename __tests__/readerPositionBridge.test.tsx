@@ -355,3 +355,30 @@ test('scroll page coordinates keep special-break offsets in the canonical page t
   });
   expect(props.scrollTo).toHaveBeenLastCalledWith(60);
 });
+
+test('paragraph mode follows off-screen speech and lets user scroll override delayed layout', () => {
+  const ref = createRef<ReaderPositionHandle>();
+  const props = base({ mode: 'scroll', paragraphItems: [
+    { position: 0, title: true, text: 'T' }, { position: 2, text: 'abcd' }, { position: 7, text: 'efghi' },
+  ] });
+  act(() => { tree = create(<ReaderPositionBridge ref={ref} {...props} />); });
+  act(() => {
+    const api = ref.current!;
+    api.onViewport(80);
+    api.onExtent(190);
+    [10, 60, 120].forEach((y, index) => api.onParagraphLayout(index, y));
+    api.onScroll(110);
+    api.followParagraph(2);
+  });
+  expect(props.scrollTo).toHaveBeenCalledTimes(1);
+  expect(props.scrollTo).toHaveBeenCalledWith(110);
+  act(() => {
+    ref.current!.followParagraph(0);
+    ref.current!.onScrollBeginDrag();
+    ref.current!.onScroll(55);
+    ref.current!.onExtent(205);
+    ref.current!.flush();
+  });
+  expect(props.scrollTo).toHaveBeenCalledTimes(2);
+  expect(ref.current!.snapshot().position).toBe(2);
+});

@@ -1,3 +1,4 @@
+import {MEMOS_KEY,parseBookMemos} from '../core/bookMemos';
 import { parseNativeReadRecords } from '../core/readRecordImport';
 import { parseNativeKeepLightSnapshot } from '../core/nativePreferenceSnapshot';
 import { parseLegacyJson } from '../core/legacyJson';
@@ -77,6 +78,9 @@ function cookies(raw: string): Record<string, Entry> {
   return result;
 }
 export type LegacyMediaMapping = {
+  recordRoot?: string;
+  recordFiles?: Record<string, string>;
+  existingRecordFiles?: Record<string, string>;
   coverRoot?: string;
   coverFiles?: Record<string, string>;
   existingCoverFiles?: Record<string, string>;
@@ -124,6 +128,7 @@ export function convertLegacyReaderPreferences(
       typeof value.paragraphIndent === 'string'
         ? value.paragraphIndent
         : '　　',
+    titleBold: number(value.titleBold, -1) as ReaderPreferences['titleBold'],
     textBold: number(value.textBold) === 1,
     contentInsetHorizontal: (left + right) / 2,
     contentInsetVertical: (top + bottom) / 2,
@@ -189,6 +194,7 @@ function books(
 ): Book[] {
   return array(raw, 'bookshelf.json').map((value, index) => {
     const id = stableId(text(value.bookUrl), `legacy-book-${index}`),
+      readConfig = value.readConfig as { reverseToc?: boolean; reverseTocDisplay?: boolean } | null,
       chapterIndex = Math.max(0, number(value.durChapterIndex)),
       chapterTitle =
         text(value.durChapterTitle) || text(value.latestChapterTitle) || '正文',
@@ -218,6 +224,8 @@ function books(
       chapterTitle,
       content: '',
       pendingCatalog,
+      ...(readConfig?.reverseToc === true ? { reverseToc: true } : {}),
+      ...(readConfig?.reverseTocDisplay === true ? { reverseTocDisplay: true } : {}),
       pendingReadingPosition: {
         chapterIndex,
         chapterTitle,
@@ -303,6 +311,7 @@ function marks(raw: string, library: Book[]): Bookmark[] {
       chapterIndex = Math.max(0, number(value.chapterIndex));
     return {
       id: String(createdAt),
+      bookName:text(value.bookName),bookAuthor:text(value.bookAuthor),
       bookId:
         book?.id ?? `legacy:${text(value.bookName)}:${text(value.bookAuthor)}`,
       chapterId: `${book?.id ?? 'legacy'}#${chapterIndex}`,
@@ -422,6 +431,7 @@ export function convertLegacyBackup(
       );
     }
   }
+  add('bookMemo.json',MEMOS_KEY,parseBookMemos);
   if (files['bookmark.json'])
     add('bookmark.json', 'annotations.bookmarks.v1', raw =>
       marks(raw, library),
@@ -429,7 +439,15 @@ export function convertLegacyBackup(
   if (files['highlight.json'])
     add('highlight.json', 'annotations.highlights.v1', highlights);
   add('readRecord.json', 'reading.records.v1', raw =>
-    parseNativeReadRecords(raw),
+    parseNativeReadRecords(raw).map(row => {
+      const path = row?.coverUrl;
+      if (!path?.startsWith('/') || !/\/readRecordCovers\/[^/]+$/.test(path)) return row;
+      const name = baseName(path);
+      const relative = media?.recordFiles?.[name];
+      const file = relative && media?.recordRoot
+        ? `${media.recordRoot}/${relative}` : media?.existingRecordFiles?.[name];
+      return {...row, coverUrl: file ? coverImageUri(file) : undefined};
+    }),
   );
   add('bookSource.json', 'sources.v1', raw => parseBookSources(raw));
   add('rssSources.json', 'rss.sources.v1', raw => parseRssSources(raw));
@@ -480,6 +498,12 @@ export function convertLegacyBackup(
       const converted: Partial<ReaderPreferences> = convertLegacyReaderPreferences(files['readConfig.json'], media);
       // keep_light is a separate shared preference, not a ReadBookConfig field.
       delete converted.screenTimeoutSeconds;
+      delete converted.mangaHorizontal;
+      delete converted.disableHorizontalPageSnap;
+      delete converted.showBookMemo;
+      delete converted.paragraphReadMode;
+      delete converted.paragraphReadControls;
+      delete converted.paragraphReadProgress;
       entries['reader.preferences.v1'] = entry(converted);
       entries['legacy.read-config.v1'] = {
         type: 'string',
@@ -495,10 +519,26 @@ export function convertLegacyBackup(
   if (files['config.xml'] !== undefined) {
     try {
       const config = parseNativeKeepLightSnapshot(files['config.xml']);
+      if (Object.keys(config.layout).length) entries['reading.record-layout.v1'] = entry(config.layout);
+      for (const [key,enabled] of Object.entries(config.toggles)) entries[key] = entry(enabled);
+      if (config.bookMetadataSync) entries['general.preferences.v1'] = entry({bookMetadataSync:config.bookMetadataSync});
       if (config.value !== undefined) {
         entries['legacy.keep-light.v1'] = entry(config.value);
-        importedFiles.push('config.xml');
       }
+      if (Object.keys(config.flags).length || config.value !== undefined) {
+        const previous = entries['reader.preferences.v1'];
+        entries['reader.preferences.v1'] = entry({
+          ...(previous ? JSON.parse(previous.value) : {}),
+          mangaRightToLeft: config.flags.mangaRightToLeft ?? false,
+          ...(config.flags.showBookMemo!==undefined?{showBookMemo:config.flags.showBookMemo}:{}),
+        });
+        const shared = { ...config.flags };
+        delete shared.mangaRightToLeft;
+        delete shared.showBookMemo;
+        if (Object.keys(shared).length) entries['legacy.reader-flags.v1'] = entry(shared);
+      }
+      if (Object.keys(config.layout).length || Object.keys(config.toggles).length || config.bookMetadataSync ||
+          Object.keys(config.flags).length || config.value !== undefined) importedFiles.push('config.xml');
       if (config.warning) warnings.push(config.warning);
     } catch (error) {
       warnings.push(`config.xml: ${error instanceof Error ? error.message : String(error)}`);

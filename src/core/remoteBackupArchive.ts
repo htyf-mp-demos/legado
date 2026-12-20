@@ -12,6 +12,7 @@ import {
   listWebDavBackups,
   ensureWebDavDirectory,
   normalizeWebDavConfig,
+  pruneWebDavBackups,
   webDavAuthorization,
   webDavBackupUrl,
   type RemoteBackupEntry,
@@ -36,34 +37,45 @@ export async function uploadWebDavArchive(
   raw = createBackup(),
   name = remoteArchiveFileName(loadBackupPreferences().deviceName),
 ) {
-  const normalized = normalizeWebDavConfig(config),
-    path = await createBackupArchive(raw);
+  const path = await createBackupArchive(raw);
   try {
-    await ensureWebDavDirectory(normalized);
-    const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
-    const result = await uploadFiles({
-      toUrl: `${directory(normalized)}${encodeURIComponent(safe)}`,
-      method: 'PUT',
-      binaryStreamOnly: true,
-      headers: {
-        ...webDavAuthorization(normalized),
-        'Content-Type': 'application/zip',
-      },
-      files: [
-        {
-          name: 'backup',
-          filename: safe,
-          filepath: path,
-          filetype: 'application/zip',
-        },
-      ],
-    }).promise;
-    if (result.statusCode < 200 || result.statusCode >= 300)
-      throw new Error(`WebDAV HTTP ${result.statusCode}`);
-    return result;
+    return await uploadSavedArchive(config, path, name);
   } finally {
     await remove(path);
   }
+}
+
+/** Upload an existing ZIP. The caller retains ownership of its local file. */
+export async function uploadSavedArchive(
+  config: WebDavCredentials,
+  path: string,
+  name: string,
+) {
+  const normalized = normalizeWebDavConfig(config);
+  await ensureWebDavDirectory(normalized);
+  const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
+  const result = await uploadFiles({
+    toUrl: `${directory(normalized)}${encodeURIComponent(safe)}`,
+    method: 'PUT',
+    binaryStreamOnly: true,
+    headers: {
+      ...webDavAuthorization(normalized),
+      'Content-Type': 'application/zip',
+    },
+    files: [
+      {
+        name: 'backup',
+        filename: safe,
+        filepath: path,
+        filetype: 'application/zip',
+      },
+    ],
+  }).promise;
+  if (result.statusCode < 200 || result.statusCode >= 300)
+    throw new Error(`WebDAV HTTP ${result.statusCode}`);
+  const keep = loadBackupPreferences().webDavBackupKeepCount;
+  if (keep > 0) await pruneWebDavBackups(normalized, safe, keep);
+  return result;
 }
 export async function inspectWebDavBackupEntry(
   config: WebDavCredentials,
@@ -108,14 +120,12 @@ export async function inspectLatestWebDavBackup(
       modifiedAt: 0,
     });
   } catch (error) {
-    if (
-      !(
-        error &&
-        typeof error === 'object' &&
-        'statusCode' in error &&
-        error.statusCode === 404
-      )
-    )
+    if (!(
+      error &&
+      typeof error === 'object' &&
+      'statusCode' in error &&
+      error.statusCode === 404
+    ))
       throw error;
     return inspectWebDavBackupEntry(config, {
       name: 'backup-htyf.json',
@@ -125,9 +135,5 @@ export async function inspectLatestWebDavBackup(
   }
 }
 export function remoteArchiveFileName(deviceName: string, now = Date.now()) {
-  return backupArchiveFileName(
-    loadBackupPreferences().onlyLatest,
-    deviceName,
-    now,
-  );
+  return backupArchiveFileName(false, deviceName, now);
 }

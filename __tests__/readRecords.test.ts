@@ -10,7 +10,8 @@ import {
   formatNativeReadDuration,
   loadReadRecords,
   recordReadTime,
-  removeReadRecordsByName,
+  deleteReadRecord,
+  readRecordDevice,
   selectReadRecords,
   selectLastReadBookId,
   readRecordBookId,
@@ -22,9 +23,9 @@ test('same-title sessions share an own-device row while a renamed title keeps a 
   recordReadTime(book, 1000, 10);
   recordReadTime({ ...book, id: 'other-source' }, 500, 15);
   recordReadTime({ ...book, name: 'Renamed' }, 2500, 20);
-  expect(loadReadRecords()).toEqual([
+  expect(loadReadRecords()).toMatchObject([
     {
-      deviceId: '',
+      deviceId: readRecordDevice(),
       bookId: 'other-source',
       bookName: 'Demo',
       author: 'Alice',
@@ -32,7 +33,7 @@ test('same-title sessions share an own-device row while a renamed title keeps a 
       lastRead: 15,
     },
     {
-      deviceId: '',
+      deviceId: readRecordDevice(),
       bookId: 'book-1',
       bookName: 'Renamed',
       author: 'Alice',
@@ -54,7 +55,7 @@ test('searches, sorts and deletes reading records', () => {
   expect(
     selectReadRecords(loadReadRecords(), '', 'duration').map(x => x.bookName),
   ).toEqual(['Another', 'Demo']);
-  removeReadRecordsByName('Another');
+  deleteReadRecord({ bookName: 'Another', author: 'Bob' });
   expect(loadReadRecords()).toHaveLength(1);
   expect(clearReadRecords()).toEqual([]);
 });
@@ -81,7 +82,7 @@ test('selects the newest readable record and ignores removed books', () => {
   expect(selectLastReadBookId(records, [])).toBeUndefined();
 });
 
-test('native display groups identical names across devices before author filtering', () => {
+test('same-title authors remain separate when filtering', () => {
   mockValues.set(
     'reading.records.v1',
     JSON.stringify([
@@ -115,14 +116,14 @@ test('native display groups identical names across devices before author filteri
   expect(visible).toHaveLength(1);
   expect(visible[0]).toMatchObject({
     bookName: '同名',
-    readTime: 3000,
+    readTime: 2000,
     lastRead: 20,
-    displayAuthor: '乙、甲',
+    displayAuthor: '乙',
   });
-  expect(selectReadRecords(loadReadRecords(), '%', 'name')).toHaveLength(2);
+  expect(selectReadRecords(loadReadRecords(), '%', 'name')).toHaveLength(3);
 });
 
-test('foreign device time stays separate and deletion removes all exact-name rows', () => {
+test('per-install counters remain distinct and deletion removes only matching title and author', () => {
   mockValues.set(
     'reading.records.v1',
     JSON.stringify([
@@ -159,24 +160,33 @@ test('foreign device time stays separate and deletion removes all exact-name row
   recordReadTime(book, 500, 20);
   const rows = loadReadRecords();
   expect(rows.find(row => row.deviceId === 'remote')?.readTime).toBe(9000);
-  expect(rows.find(row => row.deviceId === '')?.readTime).toBe(3500);
-  expect(selectReadRecords(rows, '', 'duration')[0].readTime).toBe(12500);
-  removeReadRecordsByName('Demo');
-  expect(loadReadRecords().map(row => row.bookName)).toEqual(['Demo ']);
+  expect(
+    rows.find(
+      row => row.deviceId === readRecordDevice() && row.author === 'Alice',
+    )?.readTime,
+  ).toBe(1500);
+  expect(selectReadRecords(rows, 'Alice', 'duration')[0].readTime).toBe(1500);
+  deleteReadRecord({ bookName: 'Demo', author: 'Alice' });
+  expect(loadReadRecords().map(row => row.author)).toEqual([
+    'Bob',
+    'Other',
+    '',
+  ]);
 });
-test('disabled recording skips writes, zero deltas still update and signed deltas preserve the native counter', () => {
+test('disabled recording skips writes, zero deltas still update and negative deltas cannot reduce the counter', () => {
   mockValues.set('reading.record-enabled.v1', 'false');
   expect(recordReadTime(book, 1000, 10)).toEqual([]);
   mockValues.set('reading.record-enabled.v1', 'true');
   recordReadTime(book, 0, 10);
   recordReadTime(book, -100, 20);
-  expect(loadReadRecords()[0]).toMatchObject({ readTime: -100, lastRead: 20 });
+  expect(loadReadRecords()[0]).toMatchObject({ readTime: 0, lastRead: 20 });
 });
 
 test('loads and updates exact native Long values without JSON integer rounding', () => {
+  mockValues.set('reading.record-device.v1', 'own');
   mockValues.set(
     'reading.records.v1',
-    '[{"bookName":"Demo","author":"Alice","deviceId":"","readTime":9223372036854775807,"lastRead":9007199254740993}]',
+    '[{"bookName":"Demo","author":"Alice","deviceId":"own","readTime":9223372036854775807,"lastRead":9007199254740993}]',
   );
   expect(loadReadRecords()[0]).toMatchObject({
     readTime: '9223372036854775807',
@@ -186,10 +196,20 @@ test('loads and updates exact native Long values without JSON integer rounding',
   expect(loadReadRecords()[0].readTime).toBe('-9223372036854775808');
 });
 
-test('activation finds the first exact-name shelf book even when the stored ID is missing or obsolete', () => {
-  const second = { ...book, id: 'new-id', author: 'Different' };
-  expect(readRecordBookId({ bookName: 'Demo' }, [second, book])).toBe('new-id');
+test('activation selects the newest exact title and author match on the shelf', () => {
+  const second = {
+    ...book,
+    id: 'new-id',
+    author: 'Different',
+    durChapterTime: 50,
+  };
+  const recent = { ...book, id: 'newer', durChapterTime: 30 };
+  const match = { bookName: 'Demo', author: 'Alice' };
+  expect(readRecordBookId(match, [second, book, recent])).toBe('newer');
   expect(
-    readRecordBookId({ bookName: 'Demo ' }, [second, book]),
+    readRecordBookId(match, [second, { ...book, notShelf: true }]),
+  ).toBeUndefined();
+  expect(
+    readRecordBookId({ ...match, bookName: 'Demo ' }, [book]),
   ).toBeUndefined();
 });

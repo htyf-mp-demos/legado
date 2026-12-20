@@ -4,6 +4,7 @@ const KEY = 'general.preferences.v1';
 
 export type HomePage = 'bookshelf' | 'explore' | 'rss' | 'mine';
 export type GeneralPreferences = {
+  bookMetadataSync: 'always' | 'never' | 'ask';
   defaultHomePage: HomePage;
   showExplore: boolean;
   showRss: boolean;
@@ -24,6 +25,7 @@ export type GeneralPreferences = {
 };
 
 export const defaultGeneralPreferences: GeneralPreferences = {
+  bookMetadataSync: 'never',
   defaultHomePage: 'bookshelf',
   showExplore: true,
   showRss: true,
@@ -73,6 +75,10 @@ export function normalizeGeneralPreferences(
     defaultHomePage = 'bookshelf';
   if (defaultHomePage === 'rss' && !showRss) defaultHomePage = 'bookshelf';
   return {
+    bookMetadataSync:
+      value.bookMetadataSync === 'always' || value.bookMetadataSync === 'ask'
+        ? value.bookMetadataSync
+        : 'never',
     defaultHomePage,
     showExplore,
     showRss,

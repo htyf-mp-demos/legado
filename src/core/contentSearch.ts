@@ -1,7 +1,9 @@
+import { searchText, type SearchAnchor } from './contentSearchAnchor';
 import type { LocalChapter } from '../types';
 import { compileSourceRegex } from './sourceRegex';
 import { nativeTextOffset } from './readerPosition';
 export type ContentMatch = {
+  anchor?: SearchAnchor;
   chapterIndex: number;
   chapterId: string;
   chapterTitle: string;
@@ -62,6 +64,17 @@ export function contentSearchSnippetParts(result: Pick<ContentMatch, 'excerpt' |
 
 /** Native reader re-finds the chapter's occurrence ordinal after opening its current layout. */
 export function locateContentSearchResult(title: string, body: string, result: ContentMatch, indent: string, specialPageBreaks: boolean) {
+  if (result.anchor) {
+    const current = searchText(result.chapterIndex, title, body);
+    const at = current.resolve(result.anchor);
+    if (at === undefined) return;
+    if (!result.regex) return current.text.startsWith(result.query, at) ? at : undefined;
+    try {
+      const pattern = compileSourceRegex(result.query, 'u');
+      pattern.lastIndex = at;
+      return pattern.exec(current.text)?.index === at ? at : undefined;
+    } catch { return; }
+  }
   let ordinal = 0;
   for (const match of contentSearchPositions(`${title}\n${body}`, result.query, result.regex)) {
     if (ordinal++ !== result.ordinal) continue;

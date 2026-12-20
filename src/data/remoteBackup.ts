@@ -1,3 +1,5 @@
+import { backupDeletionCandidates } from '../core/backupRetention';
+import { addAppLog } from './appLog';
 import { webDavBackupHref } from '../core/webDavBackupHref';
 import { fromByteArray } from 'react-native-quick-base64';
 import { parseBackup } from './backup';
@@ -211,6 +213,20 @@ export async function listWebDavBackups(configValue: WebDavCredentials) {
     });
   return parseWebDavBackupList(await response.text(), root);
 }
+/** Best-effort housekeeping after a successful PUT. A listing/delete failure never rolls back an upload. */
+export async function pruneWebDavBackups(config: WebDavCredentials, current: string, keep: number) {
+  if (!(keep > 0)) return;
+  try {
+    const root = webDavBackupUrl(config).replace(/[^/]+$/, '');
+    const entries = await listWebDavBackups(config);
+    for (const url of backupDeletionCandidates(entries, root, current, keep)) {
+      try {
+        await request(config, url, { method: 'DELETE', redirect: 'error' });
+      } catch (error) { addAppLog('清理旧备份失败', error); }
+    }
+  } catch (error) { addAppLog('清理旧备份失败', error); }
+}
+
 export async function downloadWebDavBackupEntry(
   config: WebDavCredentials,
   entry: RemoteBackupEntry,

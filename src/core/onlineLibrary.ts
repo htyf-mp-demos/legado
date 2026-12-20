@@ -87,6 +87,7 @@ export function switchLibraryBookSource(
     'manualReplaceRuleIds',
     'useReplaceRules',
     'reverseToc',
+    'reverseTocDisplay',
     'tocExpanded',
     'simulatedReading',
   ] as const)

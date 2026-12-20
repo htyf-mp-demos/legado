@@ -42,6 +42,7 @@ export function GeneralSettings({
   changed: (value: GeneralPreferences) => void;
 }) {
   const { colors, t } = useAppTheme();
+  const [metadata, setMetadata] = useState(false);
   const [preferences, setState] = useState(loadGeneralPreferences);
   const [diagnostics, setDiagnostics] = useState(loadDiagnosticPreferences);
   const [password, setPassword] = useState('');
@@ -133,10 +134,62 @@ export function GeneralSettings({
   return (
     <View style={[s.flex, { backgroundColor: colors.background }]}>
       <PageHeader title={t('otherSettings')} onBack={back} />
+      <InTreeSheet visible={metadata} onDismiss={() => setMetadata(false)}>
+        <Text
+          accessibilityRole="header"
+          style={[s.heading, { color: colors.text }]}
+        >
+          {t('bookMetadataSync')}
+        </Text>
+        {(
+          [
+            ['always', 'syncMetadataAlways'],
+            ['never', 'syncMetadataNever'],
+            ['ask', 'syncMetadataAsk'],
+          ] as const
+        ).map(([value, label]) => (
+          <Pressable
+            key={value}
+            accessibilityRole="radio"
+            accessibilityLabel={t(label)}
+            accessibilityState={{
+              checked: preferences.bookMetadataSync === value,
+            }}
+            style={{
+              minHeight: 48,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 12,
+            }}
+            onPress={() => {
+              set({ bookMetadataSync: value });
+              setMetadata(false);
+            }}
+          >
+            <Text style={{ color: colors.primary }}>
+              {preferences.bookMetadataSync === value ? '●' : '○'}
+            </Text>
+            <Text style={{ color: colors.text }}>{t(label)}</Text>
+          </Pressable>
+        ))}
+      </InTreeSheet>
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={s.content}
       >
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('bookMetadataSync')}
+          style={{ minHeight: 54, justifyContent: 'center' }}
+          onPress={() => setMetadata(true)}
+        >
+          <Text style={{ color: colors.text, fontSize: 16 }}>
+            {t('bookMetadataSync')}
+          </Text>
+          <Text style={{ color: colors.muted }}>
+            {t('syncMetadataSummary')}
+          </Text>
+        </Pressable>
         <Text
           accessibilityRole="header"
           style={[s.heading, { color: colors.text }]}
@@ -423,8 +476,20 @@ export function GeneralSettings({
         >
           {t('nativeSettingsOmitted')}
         </Text>
-        <Pressable accessibilityRole="button" style={s.choice} onPress={openServices}><Text style={{ color: colors.text }}>{t('mineServiceSettings')}</Text></Pressable>
-        <Pressable accessibilityRole="button" style={s.choice} onPress={openMore}><Text style={{ color: colors.text }}>{t('mineMoreSettings')}</Text></Pressable>
+        <Pressable
+          accessibilityRole="button"
+          style={s.choice}
+          onPress={openServices}
+        >
+          <Text style={{ color: colors.text }}>{t('mineServiceSettings')}</Text>
+        </Pressable>
+        <Pressable
+          accessibilityRole="button"
+          style={s.choice}
+          onPress={openMore}
+        >
+          <Text style={{ color: colors.text }}>{t('mineMoreSettings')}</Text>
+        </Pressable>
       </ScrollView>
       <InTreeSheet
         visible={confirmCache}

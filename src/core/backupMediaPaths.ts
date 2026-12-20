@@ -1,5 +1,9 @@
+import { parseLegacyJson } from './legacyJson';
 import type { BackupPayload } from '../data/backup';
 
+type MediaKind = 'cover' | 'background' | 'record';
+export const recordCoverPath = (value: string) =>
+  /\/readRecordCovers\/[^/]+$/.test(localMediaPath(value) ?? '');
 export type BackupMediaIndex = {
   version: 1;
   references: Record<string, string>;
@@ -20,7 +24,7 @@ export function localMediaPath(value: string): string | undefined {
 export const persistedCoverFile = (value: string) =>
   /\/covers\/[a-f\d]{32}\.cover$/i.test(localMediaPath(value) ?? '');
 export const safeBackupMediaPath = (value: string) =>
-  /^(?:covers|bg)\//.test(value) &&
+  /^(?:covers|bg|readRecordCovers)\//.test(value) &&
   !value.includes('\\') &&
   !value
     .split('/')
@@ -67,8 +71,9 @@ export function validateBackupMedia(
 /** Only known media fields are rewritten; source URLs and unrelated settings are preserved. */
 export function mapBackupMedia(
   payload: BackupPayload,
-  remap: (value: string, kind: 'cover' | 'background') => string | undefined,
+  remap: (value: string, kind: MediaKind) => string | undefined,
   includePersisted = true,
+  includeRecordCovers = true,
 ): BackupPayload {
   const entries = { ...payload.entries };
   const change = (key: string, update: (value: unknown) => unknown) => {
@@ -76,17 +81,16 @@ export function mapBackupMedia(
     if (entry?.type !== 'string') return;
     let value: unknown;
     try {
-      value = JSON.parse(entry.value);
+      value =
+        key === 'reading.records.v1'
+          ? parseLegacyJson(entry.value)
+          : JSON.parse(entry.value);
     } catch {
       throw new Error(`备份中的 ${key} 数据无效`);
     }
     entries[key] = { type: 'string', value: JSON.stringify(update(value)) };
   };
-  const fields = (
-    value: unknown,
-    keys: string[],
-    kind: 'cover' | 'background',
-  ) => {
+  const fields = (value: unknown, keys: string[], kind: MediaKind) => {
     if (!value || typeof value !== 'object' || Array.isArray(value))
       return value;
     const result = { ...(value as Record<string, unknown>) };
@@ -112,6 +116,30 @@ export function mapBackupMedia(
     if (!Array.isArray(value)) throw new Error('备份中的分组数据无效');
     return value.map(item => fields(item, ['cover'], 'cover'));
   });
+  change('reading.records.v1', value => {
+    if (!Array.isArray(value)) throw new Error('备份中的阅读记录无效');
+    return value.map(item => {
+      if (
+        !includeRecordCovers &&
+        typeof item?.coverUrl === 'string' &&
+        (/^data:/i.test(item.coverUrl) || recordCoverPath(item.coverUrl))
+      )
+        return { ...item, coverUrl: undefined };
+      return fields(item, ['coverUrl'], 'record');
+    });
+  });
+  change('cover.preferences.v1', value =>
+    fields(
+      value,
+      [
+        'defaultCover',
+        'defaultCoverDark',
+        'readRecordCover',
+        'readRecordCoverDark',
+      ],
+      'cover',
+    ),
+  );
   change('reader.preferences.v1', value =>
     fields(
       value,
@@ -123,7 +151,7 @@ export function mapBackupMedia(
 }
 
 export function referencedBackupMedia(payload: BackupPayload) {
-  const references = new Map<string, 'cover' | 'background'>();
+  const references = new Map<string, MediaKind>();
   mapBackupMedia(payload, (value, kind) => {
     const path = localMediaPath(value);
     if (path) references.set(path, kind);

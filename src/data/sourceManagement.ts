@@ -4,8 +4,8 @@ import { appStorage } from './storage';
 const KEY = 'source-management.preferences.v1';
 export type SourceSort = 'manual' | 'weight' | 'name' | 'url' | 'updated' | 'respond' | 'enabled';
 export type SourceFilter = 'all' | 'enabled' | 'disabled' | 'login' | 'ungrouped' | 'exploreEnabled' | 'exploreDisabled' | `group:${string}`;
-export type SourceManagementPreferences = { sort: SourceSort; ascending: boolean; filter: SourceFilter; groupByDomain: boolean };
-export const defaultSourceManagementPreferences: SourceManagementPreferences = { sort: 'manual', ascending: true, filter: 'all', groupByDomain: false };
+export type SourceManagementPreferences = { sort: SourceSort; ascending: boolean; filter: SourceFilter; groupByDomain: boolean; showSourceBookshelfCount: boolean; showSourceCheckStatus: boolean };
+export const defaultSourceManagementPreferences: SourceManagementPreferences = { sort: 'manual', ascending: true, filter: 'all', groupByDomain: false, showSourceBookshelfCount: false, showSourceCheckStatus: false };
 
 export function loadSourceManagementPreferences() {
   try { return { ...defaultSourceManagementPreferences, ...JSON.parse(appStorage.getString(KEY) ?? '{}') } as SourceManagementPreferences; } catch { return defaultSourceManagementPreferences; }

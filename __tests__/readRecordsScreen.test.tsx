@@ -9,6 +9,9 @@ jest.mock('../src/data/storage', () => ({
     set: (key: string, value: string) => mockValues.set(key, value),
   },
 }));
+jest.mock('../src/components/ReadRecordCover', () => ({
+  ReadRecordCover: () => null,
+}));
 jest.mock('react-native', () => ({
   View: 'View',
   Text: 'Text',
@@ -71,7 +74,7 @@ beforeEach(() => {
   mockValues.clear();
   mockBack.mockClear();
 });
-test('group author search, persisted sort, native refresh quirks and confirmed name deletion stay connected', async () => {
+test('author filtering survives sort and deletion refreshes totals without clearing search', async () => {
   saveReadRecords([
     {
       deviceId: 'a',
@@ -120,17 +123,17 @@ test('group author search, persisted sort, native refresh quirks and confirmed n
   };
   const input = () =>
     tree.root.findByProps({ accessibilityLabel: 'searchReadRecords' });
-  expect(rows()).toHaveLength(2);
+  expect(rows()).toHaveLength(3);
   expect(texts()).toContain('7秒');
-  expect(texts()).toContain('readRecordAuthor:乙、甲');
+  expect(texts()).toContain('readRecordAuthor:乙');
   await act(async () => input().props.onChangeText('乙'));
   expect(rows()).toHaveLength(1);
-  expect(texts()).toContain('3秒');
+  expect(texts()).toContain('2秒');
   await press('sort');
   await press('readRecordSortDuration');
   expect(loadReadRecordSort()).toBe('duration');
   expect(input().props.value).toBe('乙');
-  expect(rows()).toHaveLength(2);
+  expect(rows()).toHaveLength(1);
   const row = tree.root.findByProps({
     accessibilityLabel: 'openReadRecord:Same',
   });
@@ -143,15 +146,15 @@ test('group author search, persisted sort, native refresh quirks and confirmed n
     row.props.onAccessibilityAction({ nativeEvent: { actionName: 'delete' } }),
   );
   await textPress('delete');
-  expect(loadReadRecords().map(item => item.bookName)).toEqual(['Other']);
-  expect(rows()).toHaveLength(1);
-  expect(texts()).toContain('7秒');
+  expect(loadReadRecords().map(item => item.author)).toEqual(['甲', '']);
+  expect(rows()).toHaveLength(0);
+  expect(texts()).toContain('5秒');
   expect(open).not.toHaveBeenCalled();
   await act(async () => tree.unmount());
   await act(async () => {
     tree = create(<ReadRecords back={jest.fn()} open={open} />);
   });
-  expect(texts()).toContain('4秒');
+  expect(texts()).toContain('5秒');
   expect(texts()).not.toContain('7秒');
   await press('sort');
   expect(
@@ -192,5 +195,71 @@ test('recording menu persists across recreation and actually prevents new read-t
   await press('enableReadRecord');
   recordReadTime({ id: 'new', name: 'New', author: '' } as Book, 3000, 10);
   expect(loadReadRecords()[0].readTime).toBe(3000);
+  await act(async () => tree.unmount());
+});
+
+test('enhanced layout remembers toggles and long-press editing preserves physical rows', async () => {
+  recordReadTime(
+    {
+      id: 'book',
+      name: 'Demo',
+      author: 'Alice',
+      chapterTitle: 'Chapter II',
+    } as Book,
+    86401500,
+    100,
+  );
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(<ReadRecords back={jest.fn()} open={jest.fn()} />);
+  });
+  const element = (accessibilityLabel: string) =>
+    tree.root.findByProps({ accessibilityLabel });
+  const press = async (label: string) => {
+    await act(async () => element(label).props.onPress());
+  };
+  for (const action of [
+    'historySimple',
+    'historyDays',
+    'historySeconds',
+    'historyFixed',
+  ]) {
+    await press('moreSourceActions');
+    await press(action);
+  }
+  expect(JSON.parse(mockValues.get('reading.record-layout.v1')!)).toEqual({
+    simple: false,
+    useDays: true,
+    showSeconds: false,
+    fixed: false,
+  });
+  const row = element('openReadRecord:Demo');
+  expect(row.props.accessibilityValue.text).toContain('Chapter II');
+  expect(row.props.accessibilityValue.text).toContain('1天');
+  await act(async () => row.props.onLongPress());
+  const save = async () => {
+    await act(async () =>
+      tree.root
+        .findAllByType(Text)
+        .find(item => item.props.children === 'save')!
+        .parent!.props.onPress(),
+    );
+  };
+  await act(async () => element('bookName').props.onChangeText(' '));
+  await save();
+  expect(
+    tree.root.findByProps({ accessibilityRole: 'alert' }).props.children,
+  ).toEqual('bookNameRequired');
+  await act(async () => element('bookName').props.onChangeText('Renamed'));
+  await save();
+  expect(element('openReadRecord:Renamed')).toBeDefined();
+  expect(loadReadRecords()).toMatchObject([
+    {
+      bookName: 'Demo',
+      author: 'Alice',
+      displayBookName: 'Renamed',
+      readTime: 86401500,
+    },
+  ]);
   await act(async () => tree.unmount());
 });

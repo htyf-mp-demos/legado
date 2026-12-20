@@ -12,6 +12,7 @@ import {
   nativeTextOffset,
   textPageAtOffset,
 } from '../core/readerPosition';
+import { paragraphAt, type ParagraphItem } from '../core/paragraphReading';
 import { spreadStart } from '../core/readerSpread';
 export type ReaderPositionProps = {
   book: Book;
@@ -19,6 +20,7 @@ export type ReaderPositionProps = {
   title: string;
   text: string;
   pageText?: string;
+  paragraphItems?: ParagraphItem[];
   indent: string;
   honorSpecialPageBreaks?: boolean;
   mode: 'page' | 'scroll';
@@ -44,6 +46,7 @@ export type ReaderPositionHandle = {
   flush: () => void;
   snapshot: () => { chapterId: string; position: number; titleVisible: boolean };
   seekPage: (index: number) => void;
+  followParagraph: (index: number) => void;
 };
 type Line = { start: number; end: number; top: number; height: number };
 const paragraphs = (text: string) => {
@@ -67,6 +70,7 @@ export const ReaderPositionBridge = forwardRef<
     previousPage = useRef(-1),
     awaitingScroll = useRef(true),
     expectedY = useRef<number | undefined>(undefined),
+    scrollY = useRef(0),
     extent = useRef(0),
     viewport = useRef(0),
     tops = useRef(new Map<number, number>()),
@@ -135,7 +139,11 @@ export const ReaderPositionBridge = forwardRef<
     )
       return;
     let y = 0;
-    if (cursor.current > 0) {
+    if (p.paragraphItems && cursor.current > 0) {
+      const top = tops.current.get(paragraphAt(p.paragraphItems, cursor.current));
+      if (top === undefined) return;
+      y = Math.max(0, top - p.contentTop);
+    } else if (cursor.current > 0) {
       const offset = displayTextOffset(
           p.title,
           p.text,
@@ -261,7 +269,22 @@ export const ReaderPositionBridge = forwardRef<
       lines.current.set(index, measured);
       restoreScroll();
     },
+    followParagraph: index => {
+      const p = latest.current;
+      const item = p.paragraphItems?.[index], top = tops.current.get(index);
+      if (!item || top === undefined) return;
+      const end = tops.current.get(index + 1) ?? extent.current;
+      // Keep the viewport still while any part of the spoken item is visible.
+      if (top >= scrollY.current + viewport.current || end <= scrollY.current) {
+        awaitingScroll.current = true;
+        expectedY.current = undefined;
+        queue(item.position);
+        p.setPageIndex(pageAtPosition(item.position));
+        restoreScroll();
+      }
+    },
     onScroll: y => {
+      scrollY.current = y;
       const p = latest.current;
       if (awaitingScroll.current) {
         if (
@@ -276,6 +299,17 @@ export const ReaderPositionBridge = forwardRef<
       if (y <= 0.5) {
         p.setPageIndex(0);
         queue(0);
+        return;
+      }
+      if (p.paragraphItems) {
+        let index = -1;
+        for (const [i, top] of tops.current)
+          if (top <= y + p.contentTop + 0.5 && i > index) index = i;
+        const item = p.paragraphItems[index];
+        if (item) {
+          p.setPageIndex(pageAtPosition(item.position));
+          queue(item.position);
+        }
         return;
       }
       const visible = y + p.contentTop,

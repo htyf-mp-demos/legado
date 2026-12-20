@@ -7,6 +7,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { InTreeSheet } from '../components/InTreeSheet';
+import { loadGeneralPreferences } from '../data/generalPreferences';
 import { PageHeader } from '../components/PageHeader';
 import { useAppTheme } from '../theme/AppTheme';
 import type { Book } from '../types';
@@ -23,9 +25,10 @@ export function BookEditor({
 }: {
   book?: Book;
   back: () => void;
-  saved: (book: Book) => void;
+  saved: (book: Book, sync: boolean, before: Book) => void;
 }) {
   const { colors, t } = useAppTheme();
+  const [askSync, setAskSync] = useState(false);
   const [name, setName] = useState(book?.name ?? ''),
     [author, setAuthor] = useState(book?.author ?? ''),
     [coverUrl, setCoverUrl] = useState(
@@ -49,24 +52,40 @@ export function BookEditor({
         ] as const,
       [t],
     );
-  const commit = () => {
+  const commit = (sync?: boolean) => {
     if (!book) return;
     if (!name.trim()) {
       setError(t('bookNameRequired'));
       return;
     }
-    saved({
-      ...editBookIntro(editBookCover(book, coverUrl), intro),
-      name: name.trim(),
-      author: author.trim(),
-      sourceType,
-      charset,
-      chapters,
-      chapterTitle:
-        chapters[book.currentChapterIndex ?? 0]?.title ?? book.chapterTitle,
-      content: chapters[book.currentChapterIndex ?? 0]?.content ?? book.content,
-      updatedAt: Date.now(),
-    });
+    const policy = loadGeneralPreferences().bookMetadataSync;
+    const changed = book.name !== name || book.author !== author;
+    if (changed && policy === 'ask' && sync === undefined) {
+      setAskSync(true);
+      return;
+    }
+    setAskSync(false);
+    try {
+      saved(
+        {
+          ...editBookIntro(editBookCover(book, coverUrl), intro),
+          name,
+          author,
+          sourceType,
+          charset,
+          chapters,
+          chapterTitle:
+            chapters[book.currentChapterIndex ?? 0]?.title ?? book.chapterTitle,
+          content:
+            chapters[book.currentChapterIndex ?? 0]?.content ?? book.content,
+          updatedAt: Date.now(),
+        },
+        sync ?? policy === 'always',
+        book,
+      );
+    } catch (e) {
+      setError(String(e));
+    }
   };
   const reloadCharset = async (nextCharset: string) => {
     setCharset(nextCharset);
@@ -103,11 +122,50 @@ export function BookEditor({
         title={t('editBook')}
         onBack={back}
         action={
-          <Pressable accessibilityRole="button" style={s.save} onPress={commit}>
+          <Pressable
+            accessibilityRole="button"
+            style={s.save}
+            onPress={() => commit()}
+          >
             <Text style={{ color: colors.primary }}>{t('save')}</Text>
           </Pressable>
         }
       />
+      <InTreeSheet visible={askSync} onDismiss={() => setAskSync(false)}>
+        <Text
+          accessibilityRole="header"
+          style={{ color: colors.text, fontSize: 18 }}
+        >
+          {t('bookMetadataSync')}
+        </Text>
+        <Text style={{ color: colors.muted, paddingVertical: 12 }}>
+          {t('syncMetadataQuestion')}
+        </Text>
+        <View
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+          }}
+        >
+          {(['cancel', 'syncMetadataNever', 'syncMetadataAlways'] as const).map(
+            key => (
+              <Pressable
+                key={key}
+                accessibilityRole="button"
+                style={s.save}
+                onPress={() =>
+                  key === 'cancel'
+                    ? setAskSync(false)
+                    : commit(key === 'syncMetadataAlways')
+                }
+              >
+                <Text style={{ color: colors.primary }}>{t(key)}</Text>
+              </Pressable>
+            ),
+          )}
+        </View>
+      </InTreeSheet>
       <ScrollView contentContainerStyle={s.form}>
         <Field label={t('bookName')} value={name} setValue={setName} />
         <Field label={t('author')} value={author} setValue={setAuthor} />

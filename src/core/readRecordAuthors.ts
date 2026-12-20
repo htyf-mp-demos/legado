@@ -80,16 +80,27 @@ export function displayReadRecordAuthors(value: string): string {
 
 /** Native search badge identity: exact title; blank authors on either side fall back to title only. */
 export function hasReadRecord(
-  records: Array<{ bookName: string; author: string }>,
+  records: Array<{
+    bookName: string;
+    author: string;
+    displayBookName?: string;
+    displayAuthor?: string;
+    resolvedAuthor?: string | null;
+    metadataEditedAt?: number | string;
+  }>,
   name: string,
   author: string,
 ): boolean {
   return records.some(
     record =>
-      record.bookName === name &&
+      (Number(record.metadataEditedAt) > 0
+        ? (record.displayBookName ?? record.bookName)
+        : record.bookName) === name &&
       (readRecordAuthorIsBlank(author) ||
-        decodeReadRecordAuthors(record.author).some(
-          item => readRecordAuthorIsBlank(item) || item === author,
-        )),
+        decodeReadRecordAuthors(
+          Number(record.metadataEditedAt) > 0
+            ? (record.displayAuthor ?? record.author)
+            : record.author || record.resolvedAuthor || '',
+        ).some(item => readRecordAuthorIsBlank(item) || item === author)),
   );
 }

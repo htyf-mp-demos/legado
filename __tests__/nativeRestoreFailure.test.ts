@@ -1,3 +1,4 @@
+import current from './fixtures/readRecordCurrent.native.json';
 const mockValues = new Map<string, string | number | boolean>();
 jest.mock('react-native-mmkv', () => ({
   createMMKV: () => ({
@@ -109,8 +110,8 @@ test('native ZIP restore retains the source/record prefix committed before an in
   expect(mockValues.has('legacy.servers.v1')).toBe(false);
 });
 
-test('native preview state after each failed/successful record sequence matches the unchanged source loop and DAO', async () => {
-  for (const row of native.cases) {
+test('native preview state after each failed/successful record sequence matches current per-author restore and prefix commits', async () => {
+  for (const [index,row] of native.cases.entries()) {
     mockValues.clear();
     mockValues.set('reading.record-device.v1', row.ownDeviceId);
     mockValues.set('reading.records.v1', JSON.stringify(row.current));
@@ -133,8 +134,8 @@ test('native preview state after each failed/successful record sequence matches 
       records: JSON.parse(String(mockValues.get('reading.records.v1'))),
     }).toEqual({
       input: row.incoming,
-      failed: row.expected.failed,
-      records: row.expected.rows,
+      failed: current.failures[index].failed,
+      records: current.failures[index].rows,
     });
   }
 });
@@ -208,7 +209,7 @@ test('a failed record storage unit rolls back only that unit, retaining prior ty
   expect(mockValues.has('legacy.servers.v1')).toBe(false);
 });
 
-test('own-device lower counters with blank authors perform no insert, as in the native loop', async () => {
+test('a blank-author account remains independent from another author on the same device', async () => {
   const record = {
     deviceId: 'own',
     bookName: 'Same',
@@ -226,9 +227,9 @@ test('own-device lower counters with blank authors perform no insert, as in the 
       ]),
     }),
   );
-  expect(result.committedKeys).toEqual([]);
-  expect(set).not.toHaveBeenCalled();
-  expect(mockValues.get('reading.records.v1')).toBe(JSON.stringify([record]));
+  expect(result.committedKeys).toEqual(['reading.records.v1']);
+  expect(set).toHaveBeenCalled();
+  expect(JSON.parse(String(mockValues.get('reading.records.v1')))).toEqual([record,{...record,author:' ',readTime:2,lastRead:9}]);
 });
 
 test('book URL ownership carries from the library phase into a later bookmark phase', async () => {

@@ -35,6 +35,9 @@ const sharedObj = {};
 for (const key in dependencies) {
   // Screen wake locks use the HTYF SDK; older hosts do not expose this share.
   if (key === 'expo-keep-awake') continue;
+  // The reader remote never uses Bluetooth. Registering this eager provider alone
+  // bundles BLE 12 into the mini-app and conflicts with hosts that supply BLE 14.
+  if (appExposesOptions && key === 'react-native-ble-manager') continue;
   const version = dependencies[key];
   sharedObj[key] = {
     /** 是否运行为单例 */
@@ -89,6 +92,11 @@ export default (env = {}) => {
       // Keep the parser on the verified CommonJS implementation for both entry points.
       alias: {
         ..._options.alias,
+        // CLI 0.7.14 forces --entry-file index.js after config resolution.
+        // Only standalone builds should compile that simulator's SDKPortal.
+        ...(mpOptions.exposes?.App ? {
+          [path.resolve(context, 'index.js') + '$']: path.resolve(context, mpOptions.exposes.App),
+        } : {}),
         ...(!appExposesOptions ? {'react-native-nitro-fetch$': path.join(context, 'src/compat/nitroFetchUnavailable.ts')} : {}),
         'cheerio$': path.join(context, 'node_modules/cheerio/dist/commonjs/load-parse.js'),
         'cheerio/slim$': path.join(context, 'node_modules/cheerio/dist/commonjs/slim.js'),

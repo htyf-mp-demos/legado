@@ -24,7 +24,8 @@ import {
 } from '../data/sources';
 import { importBookSourcesInput } from '../core/sourceImport';
 import { pickBookSourcesInput } from '../core/sourceImportFile';
-import type { BookSource } from '../types';
+import { beginSourceChecks, bookshelfCounts, checkLabels, readCheck, type CheckFilter } from '../data/sourceCheckState';
+import type { Book, BookSource } from '../types';
 import { clearSourceCookies } from '../data/sourceCookies';
 import { useAppTheme } from '../theme/AppTheme';
 import { checkBookSources, type SourceCheckResult } from '../core/sourceCheck';
@@ -36,7 +37,7 @@ import {
 } from '../core/sourceCompatibility';
 import { saveJsonDocument, shareJsonText } from '../core/jsonTransfer';
 export function SourceManager({
-  back,
+  books, back,
   edit,
   login,
   debug,
@@ -44,6 +45,7 @@ export function SourceManager({
   openQr,
   openSubscriptions,
 }: {
+  books: Book[];
   back: () => void;
   edit: (sourceUrl?: string) => void;
   login: (sourceUrl: string) => void;
@@ -74,6 +76,8 @@ export function SourceManager({
   const [groupManagerVisible, setGroupManagerVisible] = useState(false),
     [editingGroup, setEditingGroup] = useState<string>();
   const checkRun = useRef(0);
+  const counts = useMemo(() => bookshelfCounts(books), [books]);
+  const [checkFilter, setCheckFilter] = useState<CheckFilter>('ALL');
   useFocusEffect(
     useCallback(() => {
       let active = true;
@@ -94,11 +98,31 @@ export function SourceManager({
     void saveSources(next);
   }, []);
   const filtered = useMemo(() => {
-    const visible = filterBookSources(sources, management.filter, deferredQuery);
+    const matches = filterBookSources(sources, management.filter, deferredQuery);
+    const visible = !management.showSourceCheckStatus || checkFilter === 'ALL' ? matches
+      : matches.filter(item => readCheck(item.bookSourceUrl).status === checkFilter);
     return management.groupByDomain ? sortBookSourcesByDomain(visible) : sortBookSources(visible, management.sort, management.ascending);
-  }, [deferredQuery, management, sources]);
+  }, [deferredQuery, management, sources, checkFilter, checkProgress]);
   const setManagementPreference = (next: typeof management) => { setManagement(next); saveSourceManagementPreferences(next); };
   const applySelected = (action: Parameters<typeof updateSelectedSources>[2], group = '') => { commit(updateSelectedSources(sources, selected, action, group)); };
+  const startCheck = () => {
+    const run = ++checkRun.current;
+    const targets = selected.size ? sources.filter(source => selected.has(source.bookSourceUrl)) : [...filtered];
+    const finish = beginSourceChecks(targets);
+    setCheckResults([]);
+    setCheckProgress([0, targets.length]);
+    setChecking(true);
+    void checkBookSources(targets, checkKeyword.trim(), {
+      cancelled: () => checkRun.current !== run,
+      onResult: (result, completed, total) => {
+        if (checkRun.current !== run) return;
+        if (finish(result)) setCheckResults(current => [...current, result]);
+        setCheckProgress([completed, total]);
+      },
+    }).catch(error => {
+      if (checkRun.current === run) void jssdk.showToast({ type: 'error', title: t('checkFailed'), description: String(error) });
+    }).finally(() => { if (checkRun.current === run) setChecking(false); });
+  };
   const importSources = async (load: () => Promise<BookSource[]>) => {
     if (importingSources) return;
     setImportingSources(true);
@@ -232,6 +256,14 @@ export function SourceManager({
           ]}
         />
       </View>
+      {management.showSourceCheckStatus ? <ScrollView horizontal style={{ flexGrow: 0 }} contentContainerStyle={s.chips}>
+        {(Object.keys(checkLabels) as CheckFilter[]).map(status =>
+          <Pressable key={status} accessibilityRole="radio" accessibilityState={{ checked: status === checkFilter }}
+            style={[s.chip, { minHeight: 44, justifyContent: 'center', borderColor: status === checkFilter ? colors.primary : colors.border }]}
+            onPress={() => setCheckFilter(status)}>
+            <Text style={{ color: colors.text }}>{t(checkLabels[status])}</Text>
+          </Pressable>)}
+      </ScrollView> : null}
       {loading ? (
         <View style={s.center}>
           <ActivityIndicator color={colors.primary} />
@@ -278,6 +310,15 @@ export function SourceManager({
                   {source.bookSourceGroup || t('ungrouped')} ·{' '}
                   {source.bookSourceUrl}
                 </Text>
+                {management.showSourceBookshelfCount ? <Text style={[s.meta, { color: colors.muted }]}>
+                  {t('sourceBookshelfCount', { count: counts.get(source.bookSourceUrl) ?? 0 })}
+                </Text> : null}
+                {management.showSourceCheckStatus ? (() => {
+                  const check = readCheck(source.bookSourceUrl);
+                  return <Text style={[s.meta, { color: check.status === 'FAILED' ? colors.danger : colors.muted }]}>
+                    {t(checkLabels[check.status])}{check.detail ? '：' + check.detail : ''}
+                  </Text>;
+                })() : null}
               </Pressable>
               {source.loginUrl || source.enabledCookieJar ? (
                 <Pressable
@@ -408,6 +449,15 @@ export function SourceManager({
         <Text style={[s.sheetTitle, { color: colors.text }]}>
           {t('moreSourceActions')}
         </Text>
+        {(['showSourceCheckStatus', 'showSourceBookshelfCount'] as const).map(key =>
+          <Pressable key={key} accessibilityRole="checkbox" accessibilityLabel={t(key)}
+            accessibilityState={{ checked: management[key] }} style={s.moreAction}
+            onPress={() => {
+              if (key === 'showSourceCheckStatus') setCheckFilter('ALL');
+              setManagementPreference({ ...management, [key]: !management[key] });
+            }}>
+            <Text style={{ color: colors.text }}>{management[key] ? '☑' : '☐'}　{t(key)}</Text>
+          </Pressable>)}
         <Pressable
           accessibilityRole="button"
           style={s.moreAction}
@@ -453,7 +503,7 @@ export function SourceManager({
         </ScrollView>
         <View style={s.actions}>
           <Pressable accessibilityRole="button" style={[s.cancel, { backgroundColor: colors.surface }]} onPress={() => { checkRun.current++; setChecking(false); }}>{checking ? <Text style={{ color: colors.text }}>{t('stopCache')}</Text> : <Text style={{ color: colors.text }}>{t('cancel')}</Text>}</Pressable>
-          <Pressable accessibilityRole="button" style={[s.cancel, { backgroundColor: colors.primary }]} disabled={checking || !checkKeyword.trim() || !filtered.length} onPress={() => { const run = ++checkRun.current, targets = selected.size ? sources.filter(source => selected.has(source.bookSourceUrl)) : [...filtered]; setCheckResults([]); setCheckProgress([0, targets.length]); setChecking(true); void checkBookSources(targets, checkKeyword.trim(), { cancelled: () => checkRun.current !== run, onResult: (result, completed, total) => { if (checkRun.current === run) { setCheckResults(current => [...current, result]); setCheckProgress([completed, total]); } } }).finally(() => { if (checkRun.current === run) setChecking(false); }); }}><Text style={{ color: '#fff', fontWeight: '700' }}>{t('startCheck')}</Text></Pressable>
+          <Pressable accessibilityRole="button" style={[s.cancel, { backgroundColor: colors.primary }]} disabled={checking || !checkKeyword.trim() || !filtered.length} onPress={startCheck}><Text style={{ color: '#fff', fontWeight: '700' }}>{t('startCheck')}</Text></Pressable>
         </View>
       </InTreeSheet>
       <InTreeSheet visible={managementVisible} onDismiss={() => setManagementVisible(false)}>

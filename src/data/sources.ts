@@ -1,3 +1,4 @@
+import { invalidateEditedChecks } from './sourceCheckState';
 import type { BookSource } from '../types';
 import { appStorage } from './storage';
 import defaultBookSources from '../assets/defaultBookSources.json';
@@ -85,6 +86,12 @@ export async function loadSources(): Promise<BookSource[]> {
   return merged;
 }
 export async function saveSources(value: BookSource[]) {
+  const old = appStorage.getString(KEY);
+  if (old && old !== '[]') {
+    let previous: BookSource[] = [];
+    try { previous = parseBookSources(old); } catch { /* A user save can replace damaged JSON. */ }
+    invalidateEditedChecks(previous, value);
+  }
   appStorage.set(KEY, JSON.stringify(value));
   // A user save (including removing all sources) takes precedence over seeding.
   appStorage.set(DEFAULTS_KEY, '1');
