@@ -29,11 +29,13 @@ export function InTreeSheet({
   onDismiss,
   children,
   enableContentPanningGesture = true,
+  dismissible = true,
 }: {
   visible: boolean;
   onDismiss: () => void;
   children: ReactNode;
   enableContentPanningGesture?: boolean;
+  dismissible?: boolean;
 }) {
   const { colors, t } = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -57,25 +59,25 @@ export function InTreeSheet({
   useEffect(() => {
     if (!visible) return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      dismiss.current();
+      if (dismissible) dismiss.current();
       return true;
     });
     return () => listener.remove();
-  }, [visible]);
+  }, [visible, dismissible]);
   const backdrop = useCallback(
     (props: BottomSheetBackdropProps) => (
       <BottomSheetBackdrop
         {...props}
         appearsOnIndex={0}
         disappearsOnIndex={-1}
-        pressBehavior="close"
+        pressBehavior={dismissible ? 'close' : 'none'}
         opacity={0.42}
         accessibilityRole="button"
         accessibilityLabel={t('close')}
         accessibilityHint={t('close')}
       />
     ),
-    [t],
+    [t, dismissible],
   );
   return (
     <BottomSheetModal
@@ -86,7 +88,7 @@ export function InTreeSheet({
       index={0}
       stackBehavior="push"
       enableDynamicSizing
-      enablePanDownToClose
+      enablePanDownToClose={dismissible}
       enableContentPanningGesture={enableContentPanningGesture}
       maxDynamicContentSize={Math.max(240, window.height * 0.82)}
       keyboardBehavior="interactive"

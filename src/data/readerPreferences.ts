@@ -25,6 +25,10 @@ export type ReaderPreferences = {
   lineHeight: number;
   theme: ReaderTheme;
   mode: ReaderMode;
+  showBookMemo:boolean;
+  paragraphReadMode: boolean;
+  paragraphReadControls: boolean;
+  paragraphReadProgress: boolean;
   doublePageMode: ReaderDoublePageMode;
   imageClickMode: ReaderImageClickMode;
   highlightActionTrigger: HighlightActionTrigger;
@@ -32,6 +36,8 @@ export type ReaderPreferences = {
   orientation: ReaderOrientation;
   screenTimeoutSeconds: ScreenTimeoutSeconds;
   mangaHorizontal: boolean;
+  mangaRightToLeft: boolean;
+  disableHorizontalPageSnap: boolean;
   mangaAutoScroll: boolean;
   mangaAutoScrollSpeed: number;
   disableMangaTitle: boolean;
@@ -45,6 +51,7 @@ export type ReaderPreferences = {
   paragraphSpacing: number;
   paragraphIndent: string;
   textBold: boolean;
+  titleBold: -1 | 0 | 1 | 2;
   textFullJustify: boolean;
   selectText: boolean;
   showBrightnessOverlay: boolean;
@@ -87,6 +94,10 @@ export const defaultReaderPreferences: ReaderPreferences = {
   lineHeight: 34,
   theme: 'paper',
   mode: 'scroll',
+  showBookMemo:false,
+  paragraphReadMode: false,
+  paragraphReadControls: true,
+  paragraphReadProgress: true,
   doublePageMode: 'single',
   imageClickMode: 'default',
   highlightActionTrigger: 'click',
@@ -94,6 +105,8 @@ export const defaultReaderPreferences: ReaderPreferences = {
   orientation: 'auto',
   screenTimeoutSeconds: 0,
   mangaHorizontal: false,
+  mangaRightToLeft: false,
+  disableHorizontalPageSnap: false,
   mangaAutoScroll: false,
   mangaAutoScrollSpeed: 30,
   disableMangaTitle: false,
@@ -107,6 +120,7 @@ export const defaultReaderPreferences: ReaderPreferences = {
   paragraphSpacing: 2,
   paragraphIndent: '　　',
   textBold: false,
+  titleBold: -1,
   textFullJustify: true,
   selectText: true,
   showBrightnessOverlay: true,
@@ -160,7 +174,7 @@ export function normalizeReaderPreferences(
     orientation = value?.orientation;
   return {
     chineseConverterType: value?.chineseConverterType === 1 || value?.chineseConverterType === 2 ? value.chineseConverterType : 0,
-    fontSize: clamp(Number.isFinite(font) ? font : 19, 14, 36),
+    fontSize: clamp(Number.isFinite(font) ? font : 19, 5, 100),
     lineHeight: clamp(Number.isFinite(line) ? line : 34, 22, 60),
     theme:
       theme === 'green' ||
@@ -169,6 +183,10 @@ export function normalizeReaderPreferences(
       theme === 'epaper'
         ? theme
         : 'paper',
+    showBookMemo:value?.showBookMemo===true,
+    paragraphReadMode: value?.paragraphReadMode === true,
+    paragraphReadControls: value?.paragraphReadControls !== false,
+    paragraphReadProgress: value?.paragraphReadProgress !== false,
     mode: mode === 'page' ? 'page' : 'scroll',
     doublePageMode:
       value?.doublePageMode === 'double' ||
@@ -198,6 +216,8 @@ export function normalizeReaderPreferences(
       value?.screenTimeoutSeconds === 300 || value?.screenTimeoutSeconds === 600
         ? value.screenTimeoutSeconds : 0,
     mangaHorizontal: value?.mangaHorizontal === true,
+    mangaRightToLeft: value?.mangaRightToLeft === true,
+    disableHorizontalPageSnap: value?.disableHorizontalPageSnap === true,
     mangaAutoScroll: value?.mangaAutoScroll === true,
     mangaAutoScrollSpeed: clamp(
       Number.isFinite(Number(value?.mangaAutoScrollSpeed))
@@ -240,6 +260,7 @@ export function normalizeReaderPreferences(
       typeof value?.paragraphIndent === 'string'
         ? value.paragraphIndent.slice(0, 12)
         : '　　',
+    titleBold: value?.titleBold === 0 || value?.titleBold === 1 || value?.titleBold === 2 ? value.titleBold : -1,
     textBold: value?.textBold === true,
     textFullJustify: value?.textFullJustify !== false,
     selectText: value?.selectText !== false,
@@ -393,4 +414,14 @@ export function readerPreferencesForAppTheme(
         pageAnimation: preferences.epaperPageAnimation,
       }
     : preferences;
+}
+
+/** ChapterProvider's default keeps the legacy extra-bold title over bold text. */
+export function readerTitleWeight(prefs: Pick<ReaderPreferences, 'titleBold' | 'textBold'>) {
+  switch (prefs.titleBold) {
+    case 0: return '400';
+    case 1: return '700';
+    case 2: return '300';
+    default: return prefs.textBold ? '900' : '700';
+  }
 }

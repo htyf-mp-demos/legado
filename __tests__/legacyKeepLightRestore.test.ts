@@ -79,3 +79,58 @@ test('rejects DTDs and overly large tags without altering preferences', async()=
     expect(preview.warnings.join(' ')).toContain('config.xml');
   }
 });
+
+test('Android flags honor the independent direction restore group and preserve unrelated values', async () => {
+  const flags = xml('<boolean name="mangaRightToLeft" value="true"/><boolean name="enableMangaHorizontalScroll" value="true"/><boolean name="paragraphReadMode" value="true"/><boolean name="paragraphReadControls" value="false"/>');
+  const backup = JSON.stringify(convertLegacyBackup({'config.xml': flags}).payload);
+  await restoreLegacyBackup(backup,appStorage,{readConfig:true});
+  expect(current()).toMatchObject({fontSize:25, mangaHorizontal:true, paragraphReadMode:true, paragraphReadControls:false});
+  expect(current().mangaRightToLeft).toBeUndefined();
+  await restoreLegacyBackup(backup,appStorage,{});
+  expect(current()).toMatchObject({fontSize:25, mangaRightToLeft:true, mangaHorizontal:true});
+  const old = convertLegacyBackup({'config.xml':xml('<boolean name="enableMangaHorizontalScroll" value="false"/>')});
+  await restoreLegacyBackup(JSON.stringify(old.payload),appStorage,{});
+  expect(current()).toMatchObject({mangaHorizontal:false,mangaRightToLeft:false,paragraphReadMode:true});
+});
+
+test('record layout, metadata and RSS toggles restore independently of readConfig',async()=>{
+  mockValues.set('reading.record-layout.v1','{"fixed":false,"simple":true}');
+  mockValues.set('general.preferences.v1','{"threadCount":18}');
+  const preview=convertLegacyBackup({'config.xml':xml(
+    '<boolean name="readRecordSimpleLayout" value="false"/><boolean name="readRecordUseDays" value="true"/>'+
+    '<boolean name="readRecordShowSeconds" value="false"/><boolean name="enableReadRecord" value="false"/>'+
+    '<boolean name="enableRssReadRecord" value="false"/><string name="bookMetadataSync">ask</string>')});
+  expect(preview.warnings).toEqual([]);
+  await restoreLegacyBackup(JSON.stringify(preview.payload),appStorage,{readConfig:true});
+  expect(JSON.parse(String(mockValues.get('reading.record-layout.v1')))).toEqual({fixed:false,simple:false,useDays:true,showSeconds:false});
+  expect(JSON.parse(String(mockValues.get('general.preferences.v1')))).toEqual({threadCount:18,bookMetadataSync:'ask'});
+  expect(mockValues.get('reading.record-enabled.v1')).toBe('false');
+  expect(mockValues.get('rss.record-enabled.v1')).toBe('false');
+  expect(current()).toEqual({fontSize:25,screenTimeoutSeconds:600,theme:'night'});
+});
+
+test('Android history covers only remap from the expected directory, keeping exact counters', async()=>{
+  const preview=convertLegacyBackup({'readRecord.json':JSON.stringify(
+    ['/android/readRecordCovers/a b.cover','/android/readRecordCovers/missing','https://site/readRecordCovers/a','/android/readRecordCovers/old'].map((coverUrl,i)=>({coverUrl,bookName:String(i),deviceId:'other',author:'A',readTime:'9007199254740993'}))
+  )},1,{recordRoot:'/docs/new/readRecordCovers',recordFiles:{'a b.cover':'a b.cover'},existingRecordFiles:{old:'/docs/readRecordCovers/old'}});
+  await restoreLegacyBackup(JSON.stringify(preview.payload),appStorage,{});
+  const rows=JSON.parse(String(mockValues.get('reading.records.v1')));
+  expect(rows.map((r:{coverUrl?:string})=>r.coverUrl)).toEqual(['file:///docs/new/readRecordCovers/a%20b.cover',undefined,'https://site/readRecordCovers/a','file:///docs/readRecordCovers/old']);
+  expect(rows[0].readTime).toBe('9007199254740993');
+});
+
+test('only books accepted in the same restore receive memos, and the reader toggle obeys the readConfig exclusion',async()=>{
+  const files={'bookshelf.json':JSON.stringify([{bookUrl:'book',name:'New'},{bookUrl:'file',name:'Local',origin:'loc_book'}]),
+  'bookMemo.json':JSON.stringify(['file','book','orphan'].map(bookUrl=>({bookUrl,content:'text',updatedAt:110}))),
+  'config.xml':xml('<boolean name="showBookMemo" value="true"/>')};
+  const preview=convertLegacyBackup(files);
+  expect(preview.importedFiles).toContain('bookMemo.json');
+  const input=JSON.stringify(preview.payload);
+  await restoreLegacyBackup(input,appStorage,{localBook:true,readConfig:true});
+  expect(current().showBookMemo).toBeUndefined();
+  expect(JSON.parse(String(mockValues.get('library.memos.v1')))).toEqual([{bookUrl:'book',content:'text',updatedAt:110}]);
+  mockValues.set('library.memos.v1','[{"bookUrl":"book","content":"","updatedAt":111}]');
+  await restoreLegacyBackup(input,appStorage,{});
+  expect(current().showBookMemo).toBe(true);
+  expect(JSON.parse(String(mockValues.get('library.memos.v1')))).toEqual([{bookUrl:'book',content:'',updatedAt:111},{bookUrl:'file',content:'text',updatedAt:110}]);
+});

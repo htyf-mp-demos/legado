@@ -1,4 +1,5 @@
-import { uploadWebDavArchive } from './remoteBackupArchive';
+import { saveAutomaticArchive } from './backupArchive';
+import { uploadSavedArchive } from './remoteBackupArchive';
 import { backupArchiveFileName } from './backupArchiveNaming';
 import { addAppLog } from '../data/appLog';
 import { createBackup } from '../data/backup';
@@ -13,17 +14,17 @@ import {
 } from '../data/remoteBackup';
 const DAY = 24 * 60 * 60 * 1000;
 let running:
-  | Promise<'uploaded' | 'disabled' | 'not-due' | 'unconfigured'>
+  | Promise<'uploaded' | 'saved' | 'disabled' | 'not-due' | 'unconfigured'>
   | undefined;
-export function automaticBackupDue(lastBackup: number, now = Date.now()) {
-  return lastBackup + DAY < now;
+export function automaticBackupDue(
+  lastBackup: number,
+  now = Date.now(),
+  days = 1,
+) {
+  return now - lastBackup >= Math.max(1, days) * DAY;
 }
 export function automaticBackupFileName(deviceName: string, now = Date.now()) {
-  return backupArchiveFileName(
-    loadBackupPreferences().onlyLatest,
-    deviceName,
-    now,
-  );
+  return backupArchiveFileName(false, deviceName, now);
 }
 export async function findNewRemoteBackup(): Promise<RemoteBackupEntry | null> {
   const preferences = loadBackupPreferences();
@@ -39,25 +40,52 @@ export async function findNewRemoteBackup(): Promise<RemoteBackupEntry | null> {
 }
 export async function runDueAutomaticBackup(
   now = Date.now(),
-): Promise<'uploaded' | 'disabled' | 'not-due' | 'unconfigured'> {
+): Promise<'uploaded' | 'saved' | 'disabled' | 'not-due' | 'unconfigured'> {
   if (running) return running;
   running = (async () => {
     const preferences = loadBackupPreferences();
     if (!preferences.autoBackup) return 'disabled';
-    if (!automaticBackupDue(preferences.lastBackup, now)) return 'not-due';
+    if (
+      !automaticBackupDue(
+        preferences.lastBackup,
+        now,
+        preferences.autoBackupIntervalDays,
+      )
+    )
+      return 'not-due';
     const config = loadWebDavConfig();
-    if (!/^https?:\/\//i.test(config.url)) return 'unconfigured';
     try {
-      await uploadWebDavArchive(
-        config,
-        createBackup(),
-        automaticBackupFileName(preferences.deviceName, now),
+      const raw = createBackup();
+      const path = await saveAutomaticArchive(
+        raw,
+        backupArchiveFileName(
+          preferences.onlyLatest,
+          preferences.deviceName,
+          now,
+        ),
       );
-      saveBackupPreferences({ ...preferences, lastBackup: now });
-      addAppLog('Automatic WebDAV backup completed');
-      return 'uploaded';
+      if (preferences.autoBackupWebDav) {
+        if (!/^https?:\/\//i.test(config.url)) {
+          saveBackupPreferences({
+            ...loadBackupPreferences(),
+            lastBackup: now,
+          });
+          addAppLog(
+            'Automatic backup saved locally. WebDAV is not configured.',
+          );
+          return 'unconfigured';
+        }
+        await uploadSavedArchive(
+          config,
+          path,
+          automaticBackupFileName(preferences.deviceName, now),
+        );
+      }
+      saveBackupPreferences({ ...loadBackupPreferences(), lastBackup: now });
+      addAppLog('Automatic backup completed');
+      return preferences.autoBackupWebDav ? 'uploaded' : 'saved';
     } catch (error) {
-      addAppLog('Automatic WebDAV backup failed', error);
+      addAppLog('Automatic backup failed', error);
       throw error;
     }
   })();

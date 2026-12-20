@@ -96,6 +96,7 @@ import {
 } from '@dr.pogodin/react-native-fs';
 import { Image } from 'react-native';
 import {
+  cacheHistoryCover,
   installPersistentCover,
   startManagedCoverOperation,
 } from '../src/services/bookCoverPersistence';
@@ -267,4 +268,31 @@ test('a selected book whose URL changes before dispatch is skipped instead of ta
   mockBooks = [{ ...book, origin: 'new', bookUrl: '/new' }];
   expect(await job.promise).toEqual({ saved: 0, skipped: 1, failed: 0 });
   expect(downloadFile).not.toHaveBeenCalled();
+});
+
+test('history copies are independent from persistent shelf files and do not follow arbitrary document paths', async () => {
+  const attach = jest.fn();
+  mockFiles.set('/docs/covers/a.jpg', 'shelf');
+  mockFiles.set('/docs/passwords', 'private');
+  await cacheHistoryCover('row', book, 'file:///docs/covers/a.jpg', attach);
+  await cacheHistoryCover('row', book, '/docs/passwords', attach);
+  await cacheHistoryCover('row', book, '/docs/covers/../passwords', attach);
+  expect(attach).toHaveBeenCalledTimes(1);
+  const path = attach.mock.calls[0][0];
+  expect(path).toMatch(/^\/docs\/readRecordCovers\/[a-f0-9]{32}\.cover$/);
+  mockFiles.delete('/docs/covers/a.jpg');
+  expect(mockFiles.get(path)).toBe('shelf');
+});
+test('history requests deduplicate, obey wifi preferences and validate before attaching', async () => {
+  const attach = jest.fn();
+  mockWifi = false;
+  await cacheHistoryCover('row', book, book.coverUrl!, attach);
+  expect(downloadFile).not.toHaveBeenCalled();
+  mockWifi = true;
+  await cacheHistoryCover('row', book, 'https://source/invalid', attach);
+  expect(attach).not.toHaveBeenCalled();
+  const job = () => cacheHistoryCover('row', book, book.coverUrl!, attach);
+  await Promise.all([job(), job()]);
+  expect(attach).toHaveBeenCalledTimes(1);
+  expect(downloadFile).toHaveBeenCalledTimes(2);
 });

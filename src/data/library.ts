@@ -1,3 +1,10 @@
+import {
+  MEMOS_KEY,
+  parseBookMemos,
+  reconcileBookMemos,
+  memoOwner,
+} from '../core/bookMemos';
+import { retainReadSnapshots } from './readRecords';
 import type { Book } from '../types';
 import { readableChapterIndex } from '../core/readerToc';
 import { appStorage } from './storage';
@@ -103,8 +110,38 @@ export function subscribeLibrary(changed: () => void) {
 /** Commit the complete shelf through the application's one MMKV namespace. */
 export async function saveLibrary(books: Book[]) {
   const value = JSON.stringify(books);
-  if (appStorage.getString(LIBRARY_KEY) !== value)
-    appStorage.set(LIBRARY_KEY, value);
+  const old = appStorage.getString(LIBRARY_KEY);
+  if (old === value) return;
+  if (old) {
+    const next = new Set(
+      books.filter(book => !book.notShelf).map(book => book.id),
+    );
+    const previous = getLibrarySnapshot();
+    const removed = previous.books.filter(
+      book => !book.notShelf && !next.has(book.id),
+    );
+    if (removed.length) retainReadSnapshots(removed);
+    const raw = appStorage.getString(MEMOS_KEY);
+    if (raw && !previous.error) {
+      const owners = new Set(books.map(memoOwner));
+      if (previous.books.some(book => !owners.has(memoOwner(book)))) {
+        const updated = reconcileBookMemos(
+          parseBookMemos(raw),
+          previous.books,
+          books,
+        );
+        appStorage.set(MEMOS_KEY, JSON.stringify(updated));
+        try {
+          appStorage.set(LIBRARY_KEY, value);
+        } catch (error) {
+          appStorage.set(MEMOS_KEY, raw);
+          throw error;
+        }
+        return;
+      }
+    }
+  }
+  appStorage.set(LIBRARY_KEY, value);
 }
 /** Synchronous read/transform/write before yielding: concurrent imports and per-book updates retain each other's edits. */
 export async function updateLibrary(transform: (current: Book[]) => Book[]) {

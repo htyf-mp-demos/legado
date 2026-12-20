@@ -15,6 +15,7 @@ import {
   mapBackupMedia,
   persistedCoverFile,
   referencedBackupMedia,
+  recordCoverPath,
   type BackupMediaIndex,
 } from './backupMediaPaths';
 
@@ -95,6 +96,30 @@ export async function prepareBackupMedia(
         await add(file.source, `covers/${relative}`);
       }
     }
+  // Only follow direct children of our history cache or a previously installed archive.
+  const recordRoot = DocumentDirectoryPath + '/';
+  if (preferences.categories.readRecordCovers) {
+    for (const [path, kind] of referencedBackupMedia(payload)) {
+      if (
+        kind !== 'record' ||
+        !path.startsWith(recordRoot) ||
+        path.split('/').includes('..')
+      )
+        continue;
+      const relative = path.slice(recordRoot.length);
+      if (
+        !/^(?:Legado(?:Imported|Restored)Media\/[^/]+\/)?readRecordCovers\/[^/]+$/.test(
+          relative,
+        )
+      )
+        continue;
+      if (await exists(path))
+        await add(
+          path,
+          'readRecordCovers/' + (await hash(path, 'sha256')) + '.cover',
+        );
+    }
+  }
   if (preferences.categories.backgrounds)
     for (const [path, kind] of referencedBackupMedia(payload)) {
       // The picker retains images in Documents; imported media also lives below it.
@@ -111,7 +136,15 @@ export async function prepareBackupMedia(
         `bg/${(await hash(path, 'sha256')).slice(0, 24)}-${basename(path)}`,
       );
     }
-  const { media: _previous, ...snapshot } = payload;
+  const { media: _previous, ...snapshot } = mapBackupMedia(
+    payload,
+    (value, kind) => {
+      if (kind !== 'record' || !recordCoverPath(value)) return value;
+      return media.references[localMediaPath(value)!] ? value : undefined;
+    },
+    true,
+    preferences.categories.readRecordCovers,
+  );
   return { ...snapshot, ...(media.files.length ? { media } : {}) };
 }
 
@@ -137,8 +170,8 @@ export async function restoreBackupMediaPaths(
   const unavailable = new Set<string>();
   for (const [path, kind] of referencedBackupMedia(payload)) {
     if (
-      kind === 'cover' &&
-      /\/covers\/[^/]+$/.test(path) &&
+      ((kind === 'cover' && /\/covers\/[^/]+$/.test(path)) ||
+        (kind === 'record' && recordCoverPath(path))) &&
       !index?.references[path] &&
       !(await exists(path))
     )

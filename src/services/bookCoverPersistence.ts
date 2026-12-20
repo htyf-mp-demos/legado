@@ -1,3 +1,5 @@
+import type { Book } from '../types';
+import { localMediaPath } from '../core/backupMediaPaths';
 import { Image } from 'react-native';
 import { fetch as fetchNetworkInfo } from '@react-native-community/netinfo';
 import {
@@ -9,6 +11,7 @@ import {
   hash,
   mkdir,
   moveFile,
+  readDir,
   stat,
   stopDownload,
   unlink,
@@ -33,7 +36,7 @@ export type CoverOperationResult = {
   skipped: number;
   failed: number;
 };
-const root = `${DocumentDirectoryPath}/covers`;
+type CoverDirectory = 'covers' | 'readRecordCovers';
 const token = () => `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 function check(signal: AbortSignal) {
   if (signal.aborted) {
@@ -45,13 +48,18 @@ function check(signal: AbortSignal) {
 async function removeTemporary(path: string) {
   if (await exists(path)) await unlink(path);
 }
-export async function installPersistentCover(path: string) {
+export async function installPersistentCover(
+  path: string,
+  directory: CoverDirectory = 'covers',
+  preference = false,
+) {
+  const root = DocumentDirectoryPath + '/' + directory;
   const info = await stat(path);
   if (!info.isFile() || Number(info.size) <= 0)
     throw new Error('Cover download is empty');
   await mkdir(root);
   const digest = await hash(path, 'md5'),
-    target = `${root}/${digest}.cover`;
+    target = `${root}/${preference ? 'default-' : ''}${digest}.cover`;
   if (await exists(target)) {
     if ((await stat(target)).isFile()) return target;
     throw new Error('Persistent cover path is not a file');
@@ -74,6 +82,7 @@ async function downloadCover(
   uri: string,
   headers: Record<string, string>,
   signal: AbortSignal,
+  directoryName: CoverDirectory = 'covers',
 ) {
   check(signal);
   const directory = `${CachesDirectoryPath}/legado-cover-downloads`,
@@ -127,12 +136,103 @@ async function downloadCover(
       );
     });
     check(signal);
-    return await installPersistentCover(path);
+    return await installPersistentCover(path, directoryName);
   } finally {
     signal.removeEventListener('abort', cancel);
     await removeTemporary(path);
   }
 }
+const pendingRecords = new Map<string, Promise<void>>();
+const lanes: Promise<void>[] = [Promise.resolve(), Promise.resolve()];
+let nextLane = 0;
+
+/** Limit history downloads, keep the original URL on failure, and let the caller check the row before attaching. */
+export function cacheHistoryCover(
+  key: string,
+  book: Book,
+  uri: string,
+  attach: (path: string) => void,
+) {
+  const identity = JSON.stringify([key, uri]);
+  const pending = pendingRecords.get(identity);
+  if (pending) return pending;
+  const lane = nextLane++ % lanes.length;
+  const task = lanes[lane]
+    .then(async () => {
+      if (/^https?:\/\//i.test(uri)) {
+        if (
+          loadCoverPreferences().loadOnlyWifi &&
+          (await fetchNetworkInfo()).type !== 'wifi'
+        )
+          return;
+        const request = buildBookCoverRequest(uri, book, await loadSources());
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        try {
+          const path = await downloadCover(
+            request.uri,
+            request.headers,
+            controller.signal,
+            'readRecordCovers',
+          );
+          if (!controller.signal.aborted) attach(path);
+        } finally {
+          clearTimeout(timeout);
+        }
+      } else {
+        const path = localMediaPath(uri);
+        if (
+          !path ||
+          path.split('/').includes('..') ||
+          !path.startsWith(DocumentDirectoryPath + '/')
+        )
+          return;
+        // A restored record must never turn arbitrary app files into exportable cover snapshots.
+        const relative = path.slice(DocumentDirectoryPath.length + 1);
+        if (
+          !/^(?:Legado(?:Imported|Restored)Media\/[^/]+\/)?covers\/[^/]+$/.test(
+            relative,
+          )
+        )
+          return;
+        attach(await installPersistentCover(path, 'readRecordCovers'));
+      }
+    })
+    .catch(() => {
+      /* Keep original and retry on a later reading session. */
+    })
+    .finally(() => {
+      pendingRecords.delete(identity);
+    });
+  pendingRecords.set(identity, task);
+  lanes[lane] = task;
+  return task;
+}
+
+// A prune is a barrier between the two download lanes. Never delete imported files or staging files.
+export function pruneHistoryCovers(referenced: () => Set<string>) {
+  const task = Promise.all(lanes)
+    .then(async () => {
+      const directory = DocumentDirectoryPath + '/readRecordCovers';
+      if (!(await exists(directory))) return;
+      const files = await readDir(directory);
+      const keep = referenced();
+      for (const file of files) {
+        if (
+          file.isFile() &&
+          /^[a-f0-9]{32}\.cover$/.test(file.name) &&
+          !keep.has(file.path)
+        )
+          await unlink(file.path);
+      }
+    })
+    .catch(() => {
+      /* Best effort. A later deletion can retry. */
+    });
+  lanes.fill(task);
+  return task;
+}
+
 let active: AbortController | undefined;
 let queue: Promise<unknown> = Promise.resolve();
 /** Starting any cover operation cancels its predecessor; serialized file work cannot race a restore. */

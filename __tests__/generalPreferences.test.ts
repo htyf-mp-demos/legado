@@ -10,6 +10,7 @@ test('normalizes general preferences and limits user agent', () => {
       userAgent: `  ${'x'.repeat(600)}  `,
     }),
   ).toEqual({
+    bookMetadataSync: 'never',
     defaultHomePage: 'bookshelf',
     showExplore: true,
     showRss: true,

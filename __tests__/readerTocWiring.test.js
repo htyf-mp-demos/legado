@@ -5,7 +5,7 @@ test('reader toc wires search, persisted cleanup and identity-safe reversal', ()
   const source = readFileSync(resolve(__dirname, '../src/index.tsx'), 'utf8');
   expect(source).toContain('readerTocEntries(');
   expect(source).toContain('tocQuery,');
-  expect(source).toContain('reverseBookToc(book, index)');
+  expect(source).toContain('update(reverseBookToc(book))');
   expect(source).toContain('tocUiUseReplace: next');
   expect(source).toContain('tocCountWords: next');
   expect(source).toContain('defaultCollapsedVolumeIds(');

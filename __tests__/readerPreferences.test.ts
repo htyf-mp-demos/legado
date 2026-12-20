@@ -19,10 +19,16 @@ describe('reader preferences', () => {
   test('clamps typography to usable bounds', () => {
     expect(
       normalizeReaderPreferences({ fontSize: 2, lineHeight: 100 }),
-    ).toMatchObject({ fontSize: 14, lineHeight: 60 });
+    ).toMatchObject({ fontSize: 5, lineHeight: 60 });
     expect(
       normalizeReaderPreferences({ fontSize: 99, lineHeight: 2 }),
-    ).toMatchObject({ fontSize: 36, lineHeight: 22 });
+    ).toMatchObject({ fontSize: 99, lineHeight: 22 });
+  });
+  test('retains the original page profile under the global paragraph switch', () => {
+    expect(normalizeReaderPreferences({ fontSize: 105 })).toMatchObject({ fontSize: 100,
+      paragraphReadMode: false, paragraphReadProgress: true, paragraphReadControls: true });
+    expect(normalizeReaderPreferences({ mode: 'page', paragraphReadMode: true, paragraphReadControls: false }))
+      .toMatchObject({ mode: 'page', paragraphReadMode: true, paragraphReadControls: false });
   });
   test('normalizes page animation modes', () => {
     expect(normalizeReaderPreferences({ pageAnimation: 'fade' })).toMatchObject(

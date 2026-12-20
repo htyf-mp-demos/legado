@@ -5,31 +5,43 @@ A React Native HTYF migration of Legado. Feature and visual parity acceptance is
 
 ## 预览、分享与使用 / Preview, Share and Use
 
-**当前调试 / Current preview:** 使用独立的“Legado HTYF 调试”iPhone 17 Pro 模拟器（iOS 26.5）。模板依赖已更新，独立 App 需要重新编译；本轮设备验收尚未完成。
-Use the dedicated “Legado HTYF 调试” iPhone 17 Pro Simulator (iOS 26.5). Template dependencies have been updated. The standalone app requires a native rebuild; device acceptance for this update remains pending.
+**[配置分享入口 / Configured share entry](https://mp.dagouzhi.com/share?data=%7B%22type%22%3A%22app%22%2C%22entry%22%3A%22.%2Fsrc%2Findex.tsx%22%2C%22version%22%3A%220.0.67%22%2C%22name%22%3A%22%E9%98%85%E8%AF%BB%22%2C%22appid%22%3A%22plugin_legado%22%2C%22rotate%22%3A%22auto%22%2C%22appUrlConfig%22%3A%22https%3A%2F%2Fraw.githubusercontent.com%2Fhtyf-mp-demos%2Fdemo%2Fmain%2Fv2%2Fplugin_legado%2Flatest%2Fapp.json%22%2C%22zipUrl%22%3A%22https%3A%2F%2Fraw.githubusercontent.com%2Fhtyf-mp-demos%2Fdemo%2Fmain%2Fv2%2Fplugin_legado%2Flatest%2Fdist.dgz%22%2C%22projectname%22%3A%22%E9%98%85%E8%AF%BB%22%2C%22engines%22%3A%222.0.0%22%7D)**
 
-**[配置分享入口 / Configured share entry](https://mp.dagouzhi.com/share?data=%7B%22type%22%3A%22app%22%2C%22entry%22%3A%22.%2Fsrc%2Findex.tsx%22%2C%22version%22%3A%220.0.65%22%2C%22name%22%3A%22%E9%98%85%E8%AF%BB%22%2C%22appid%22%3A%22plugin_legado%22%2C%22rotate%22%3A%22auto%22%2C%22appUrlConfig%22%3A%22https%3A%2F%2Fraw.githubusercontent.com%2Fhtyf-mp-community%2Fdemo%2Fmain%2Fv2%2Fplugin_legado%2Flatest%2Fapp.json%22%2C%22zipUrl%22%3A%22https%3A%2F%2Fraw.githubusercontent.com%2Fhtyf-mp-community%2Fdemo%2Fmain%2Fv2%2Fplugin_legado%2Flatest%2Fdist.dgz%22%2C%22projectname%22%3A%22%E9%98%85%E8%AF%BB%22%2C%22engines%22%3A%222.0.0%22%7D)**：该链接使用当前本地 `plugin_legado` / `0.0.65` 配置。本轮代码尚未部署，不能用它验证新增功能；App 扫码添加尚待验收。
-This link uses the current local `plugin_legado` / `0.0.65` configuration. The current changes have not been deployed; App scan/add acceptance remains pending.
-本次读取的远程配置版本为 0.0.64；不能作为本轮本地 0.0.65 包的验收证据。
-The remote configuration currently reports version 0.0.64. This does not verify the local 0.0.65 archive.
+**线上入口暂不能预览本轮改动。** 2026-12-15 检查时，分享页、配置和资源包均返回 HTTP 200。线上和本地都标为 `plugin_legado` / `0.0.67`，但包内容不同。本次未部署，App 扫码添加和打开仍待实测。
+
+**The share page serves the previous build.** On 2026-12-15 the landing page, metadata and package returned HTTP 200. Both packages are labeled `plugin_legado` / `0.0.67` but their contents differ. This update is unpublished. Scanning, adding and launching in the app still need verification.
 
 ![Legado HTYF 分享二维码 / Share QR code](docs/assets/htyf-share-qr.png)
 
-1. 打开[红糖云服官网](https://mp.dagouzhi.com)，按其下载入口安装并打开 App。
-   Visit the [official site](https://mp.dagouzhi.com), follow its download entry, and install/open the App.
-2. 打开 App 的扫码/添加入口，扫描上方二维码；需要时允许相机访问。
-   Open the App’s scan/add entry, scan this QR code, and allow camera access when requested.
-3. 等待添加和加载，然后体验书架→书籍详情→阅读；通过“我的”检查书源、规则和备份；朗读引擎在阅读菜单或“其它设置→更多设置”中管理。
-   Wait for adding/loading, then try Bookshelf → Book details → Reader, and My for sources, rules and backups. Manage speech engines from the reader or Other settings → More settings.
-4. 将分享链接或二维码图片发给其他用户，即可按相同步骤添加。
-   Share the link or QR image with another user to follow the same process.
+[复制分享网址 / Copy the share URL](docs/assets/htyf-share-url.txt) · [本轮范围与验证记录 / Changes and checks](docs/testing/upstream-330e606c4.md)
 
-在线使用前，必须先将当前构建的 `dist/app.json` 和 `dist/dist.dgz` 分别上传到配置地址和包地址。历史本地包已在 iOS 模拟器的红糖云服调试宿主验证；本次模板升级后的宿主及物理手机验收尚待完成，远程入口尚未更新。打包或生成二维码不会自动上传。
-Before remote use, upload the current `dist/app.json` and `dist/dist.dgz` to the configured metadata/package URLs. Earlier packages were exercised in the HTYF debug host on an iOS simulator. Host and physical-device acceptance for this template update remain pending, and the remote entry is not updated. Packaging and QR generation do not upload files.
+1. 打开[红糖云服官网](https://mp.dagouzhi.com)，从下载入口安装并打开红糖云服 App。
+   Install and open the app from the [official site](https://mp.dagouzhi.com).
+2. 在 App 内点“扫一扫”，按提示允许相机访问，扫描上方二维码，等待添加并加载“阅读”。
+   Tap “Scan QR code”, allow camera access if prompted, scan the code above and wait for 阅读 to load.
+3. 在书架导入一本 TXT，打开阅读菜单，试用正文搜索和目录。到“我的”查看书源管理与备份恢复。
+   Import a TXT file from Bookshelf. Open the reader menu to search the text and browse chapters. Find sources and backups under My.
+4. 分享上方链接或二维码图片，其他人可按相同步骤添加。
+   Share the link or QR image so others can add the app using the same steps.
 
-- 配置 / Metadata: [app.json](https://raw.githubusercontent.com/htyf-mp-community/demo/main/v2/plugin_legado/latest/app.json)
-- 资源包 / Package: [dist.dgz](https://raw.githubusercontent.com/htyf-mp-community/demo/main/v2/plugin_legado/latest/dist.dgz)
-- 重新生成分享二维码 / Regenerate share QR: `node scripts/share-qr.mjs`
+**本地预览 / Local preview**
+
+在本目录安装锁定依赖后执行下方命令。手机和电脑需在同一局域网，调试时保持终端运行，用红糖云服扫描终端里的临时二维码。
+Run this in the project directory after installing the locked dependencies. Keep the phone and computer on the same LAN, leave the server running and scan the temporary terminal code with the app.
+
+```bash
+node_modules/.bin/htyf debug --non-interactive --project "$PWD" --platform ios
+```
+
+**生成正式分享码 / Generate the public share code**
+
+结束调试后重新构建。脚本核对 CLI 分享码与正式配置，再更新上方链接和图片。要让线上入口加载新版本，发布者需先把 `dist/app.json` 和 `dist/dist.dgz` 分别上传到 [appUrlConfig](https://raw.githubusercontent.com/htyf-mp-demos/demo/main/v2/plugin_legado/latest/app.json) 和 [zipUrl](https://raw.githubusercontent.com/htyf-mp-demos/demo/main/v2/plugin_legado/latest/dist.dgz)。
+Rebuild after stopping debug mode. The script checks the CLI share code against the production metadata and refreshes the link and image. For online use, the publisher must upload `dist/app.json` to `appUrlConfig` and `dist/dist.dgz` to `zipUrl`. These commands do not publish files.
+
+```bash
+node_modules/.bin/htyf build --non-interactive --project "$PWD" --platform ios
+node scripts/share-qr.mjs
+```
 
 ## 模板版本 / Template revision
 

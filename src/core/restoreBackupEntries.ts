@@ -1,3 +1,9 @@
+import {
+  MEMOS_KEY,
+  parseBookMemos,
+  mergeBookMemos,
+  memoOwner,
+} from './bookMemos';
 import { parseLegacyJson } from './legacyJson';
 import { mergeReadRecordRows, normalizeReadRecord } from './readRecord';
 import { isLocalBook } from './bookKinds';
@@ -101,6 +107,7 @@ export function prepareRestoreEntries(
       : [];
   for (const [key, entry] of Object.entries(incoming)) {
     if (
+      key.startsWith('device.source-check.v1.') ||
       key === 'backup.restore-ignore.v1' ||
       key === 'reading.record-sort.v1' ||
       key === 'reading.record-device.v1' ||
@@ -118,6 +125,40 @@ export function prepareRestoreEntries(
       (ignore.bookshelfLayout && key === 'bookshelf.layout.v1')
     )
       continue;
+    if (key === MEMOS_KEY) {
+      const books = incoming['library.v1'];
+      if (!books) continue;
+      const accepted = rows(books, 'library.v1').filter(
+        row =>
+          !ignore.localBook ||
+          !isLocalBook({
+            origin: typeof row.origin === 'string' ? row.origin : undefined,
+            localUri:
+              typeof row.localUri === 'string' ? row.localUri : undefined,
+            nativeType:
+              typeof row.nativeType === 'number' ? row.nativeType : undefined,
+          }),
+      );
+      const allowed = new Set(
+        accepted.map(row =>
+          memoOwner({
+            id: identity(row, 'id', 'library.v1'),
+            bookUrl: typeof row.bookUrl === 'string' ? row.bookUrl : undefined,
+          }),
+        ),
+      );
+      const old = previous[key];
+      if (entry.type !== 'string' || (old && old.type !== 'string'))
+        throw new Error('备忘格式无效');
+      result[key] = encode(
+        mergeBookMemos(
+          old ? parseBookMemos(old.value) : [],
+          parseBookMemos(entry.value),
+          allowed,
+        ),
+      );
+      continue;
+    }
     if (key === 'reading.records.v1') {
       const parsed = (entryRows: Row[], incomingRows = false) =>
         entryRows.map(row => {
@@ -182,7 +223,10 @@ export function prepareRestoreEntries(
       result[key] = encode([...values.values()]);
     } else if (replaceLists.has(key)) {
       result[key] = encode(rows(entry, key));
-    } else if (/\.(?:preferences|config|reader-config)\.v1$/.test(key)) {
+    } else if (
+      key === 'reading.record-layout.v1' ||
+      /\.(?:preferences|config|reader-config)\.v1$/.test(key)
+    ) {
       const value = decode(entry, key),
         local = previous[key] && decode(previous[key], key);
       if (!object(value) || (local && !object(local)))
@@ -197,6 +241,10 @@ export function prepareRestoreEntries(
           'categories',
           'deviceName',
           'autoBackup',
+          'autoBackupWebDav',
+          'autoBackupIntervalDays',
+          'webDavBookAutoUpload',
+          'webDavBackupKeepCount',
           'webDavBookAutoRestore',
           'lastBackup',
           'lastCheckedRemote',

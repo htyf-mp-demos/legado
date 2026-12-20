@@ -1,10 +1,25 @@
-export type Rect={left:number;top:number;right:number;bottom:number};
-const valid=(r:Rect)=>[r.left,r.top,r.right,r.bottom].every(Number.isFinite)&&r.right>r.left&&r.bottom>r.top;
-export function normalizeCapsule(raw:Partial<Rect>|null|undefined,window:{width:number;height:number},ratio:number):Rect|null{
- if(!raw||!Number.isFinite(window.width)||!Number.isFinite(window.height)||ratio<=0)return null;const r=raw as Rect;if(!valid(r))return null;
- const plausible=(x:Rect)=>x.left>=0&&x.top>=0&&x.left<window.width&&x.top<window.height&&x.right<=window.width*1.1&&x.bottom<=window.height*1.1;
- const x=plausible(r)?r:{left:r.left/ratio,top:r.top/ratio,right:r.right/ratio,bottom:r.bottom/ratio};if(!plausible(x))return null;
- return{left:Math.max(0,Math.min(window.width,x.left)),top:Math.max(0,Math.min(window.height,x.top)),right:Math.max(0,Math.min(window.width,x.right)),bottom:Math.max(0,Math.min(window.height,x.bottom))};
+/** Window coordinates in React Native logical points. */
+export type Rect = { left: number; top: number; right: number; bottom: number };
+
+/** SDK values are already logical. Out-of-window stale layouts must not be rescaled. */
+export function normalizeCapsule(raw: Partial<Rect> | null | undefined, window: { width: number; height: number }): Rect | null {
+  if (!raw) return null;
+  const { left, right, top, bottom } = raw as Rect;
+  if (![left, top, right, bottom, window.width, window.height].every(Number.isFinite)
+    || left < 0 || top < 0 || right <= left || bottom <= top
+    || right > window.width || bottom > window.height) return null;
+  return { left, top, right, bottom };
 }
-export function rightBoundaryForElement(el:Pick<Rect,'top'|'bottom'>,cap:Rect|null,right:number,gap=10){return cap&&el.top<cap.bottom&&el.bottom>cap.top?Math.min(right,cap.left-gap):right}
-export function headerGeometry(safeTop:number,cap:Rect|null,width:number){return{top:cap?Math.min(safeTop,cap.top):safeTop,bottom:cap?Math.max(cap.bottom+8,safeTop+52):safeTop+52,fullWidth:width}}
+
+/** Restrict only the portion of this row whose touch bounds meet the capsule. */
+export function rightBoundaryForElement(el: Pick<Rect, 'top' | 'bottom'> & { left?: number },
+  cap: Rect | null, right: number, gap = 10) {
+  return cap && el.top < cap.bottom && el.bottom > cap.top &&
+    (el.left ?? 0) < cap.right && right > cap.left
+    ? Math.min(right, cap.left - gap) : right;
+}
+
+/** Header height is independent of the capsule, which occludes only local controls. */
+export function headerGeometry(safeTop: number, _cap: Rect | null, width: number) {
+  return { top: safeTop, bottom: safeTop + 52, fullWidth: width };
+}

@@ -9,6 +9,7 @@ export type BackupCategory =
   | 'settings'
   | 'persistedCovers'
   | 'otherCovers'
+  | 'readRecordCovers'
   | 'backgrounds'
   | 'cookies'
   | 'sourceVariables';
@@ -21,6 +22,7 @@ export const backupCategories: BackupCategory[] = [
   'settings',
   'persistedCovers',
   'otherCovers',
+  'readRecordCovers',
   'backgrounds',
   'cookies',
   'sourceVariables',
@@ -29,6 +31,10 @@ export type BackupPreferences = {
   categories: Record<BackupCategory, boolean>;
   onlyLatest: boolean;
   autoBackup: boolean;
+  autoBackupWebDav: boolean;
+  autoBackupIntervalDays: number;
+  webDavBackupKeepCount: number;
+  webDavBookAutoUpload: boolean;
   autoCheckNewBackup: boolean;
   deviceName: string;
   syncBookProgress: boolean;
@@ -40,13 +46,17 @@ export type BackupPreferences = {
 const all = Object.fromEntries(
   backupCategories.map(key => [
     key,
-    key !== 'cookies' && key !== 'sourceVariables',
+    key !== 'cookies' && key !== 'sourceVariables' && key !== 'readRecordCovers',
   ]),
 ) as Record<BackupCategory, boolean>;
 export const defaultBackupPreferences: BackupPreferences = {
   categories: all,
   onlyLatest: true,
   autoBackup: true,
+  autoBackupWebDav: true,
+  autoBackupIntervalDays: 1,
+  webDavBackupKeepCount: 0,
+  webDavBookAutoUpload: false,
   autoCheckNewBackup: true,
   deviceName: 'HTYF',
   syncBookProgress: true,
@@ -55,12 +65,22 @@ export const defaultBackupPreferences: BackupPreferences = {
   lastBackup: 0,
   lastCheckedRemote: 0,
 };
+/** Match Android Int bounds. Invalid input cannot enable pruning. */
+export function backupCount(input: unknown) {
+  const raw = String(input ?? '').trim();
+  return /^\+?\d+$/.test(raw) && Number(raw) <= 2147483647 ? Number(raw) : 0;
+}
+
 export function normalizeBackupPreferences(
   value: Partial<BackupPreferences>,
 ): BackupPreferences {
   return {
     ...defaultBackupPreferences,
     ...value,
+    autoBackupWebDav: value.autoBackupWebDav !== false,
+    autoBackupIntervalDays: Math.max(1, backupCount(value.autoBackupIntervalDays)),
+    webDavBackupKeepCount: backupCount(value.webDavBackupKeepCount),
+    webDavBookAutoUpload: value.webDavBookAutoUpload === true,
     categories: { ...all, ...value.categories },
     deviceName:
       String(value.deviceName ?? 'HTYF')
@@ -129,6 +149,7 @@ export function shouldIncludeBackupKey(
   key: string,
   preferences = loadBackupPreferences(),
 ) {
+  if (key.startsWith('device.source-check.v1.')) return false;
   if (key === 'backup.restore-ignore.v1' || key === 'reading.record-sort.v1')
     return false;
   return preferences.categories[backupCategoryForKey(key)];

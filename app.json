@@ -8,8 +8,8 @@
     "name": "阅读",
     "appid": "plugin_legado",
     "rotate": "auto",
-    "appUrlConfig": "https://raw.githubusercontent.com/htyf-mp-community/demo/main/v2/plugin_legado/latest/app.json",
-    "zipUrl": "https://raw.githubusercontent.com/htyf-mp-community/demo/main/v2/plugin_legado/latest/dist.dgz",
+    "appUrlConfig": "https://raw.githubusercontent.com/htyf-mp-demos/demo/main/v2/plugin_legado/latest/app.json",
+    "zipUrl": "https://raw.githubusercontent.com/htyf-mp-demos/demo/main/v2/plugin_legado/latest/dist.dgz",
     "projectname": "阅读"
   }
 }

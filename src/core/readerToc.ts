@@ -1,3 +1,4 @@
+import { isLocalBook } from './bookKinds';
 import type { Book, Bookmark, Highlight, LocalChapter } from '../types';
 
 export type ReaderTocEntry = {
@@ -47,6 +48,7 @@ export function readerTocEntries(
   options: {
     collapsedVolumeIds?: ReadonlySet<string>;
     reverseOrder?: boolean;
+    reverseDisplay?: boolean;
   } = {},
 ): ReaderTocEntry[] {
   const needle = query.trim().toLocaleLowerCase(),
@@ -57,7 +59,13 @@ export function readerTocEntries(
       depth: 0,
       isVolume: chapter.isVolume === true,
     }));
-  return tocGroups(entries, options.reverseOrder === true).flatMap(group => {
+  const groups = tocGroups(entries, options.reverseOrder === true);
+  // Reverse only newly allocated groups, after pairing each volume with its children.
+  if (options.reverseDisplay) {
+    groups.reverse();
+    for (const group of groups) group.chapters.reverse();
+  }
+  return groups.flatMap(group => {
     const matchedChapters = group.chapters.filter(
         entry =>
           !needle ||
@@ -202,21 +210,18 @@ export function readerHighlightTarget(
   };
 }
 
-export function reverseBookToc(book: Book, currentIndex: number): Book {
-  const chapters = book.chapters ?? [];
-  if (chapters.length < 2) return { ...book, reverseToc: !book.reverseToc };
-  const safeIndex = Math.max(0, Math.min(currentIndex, chapters.length - 1)),
-    current = chapters[safeIndex],
-    reversed = [...chapters].reverse(),
-    nextIndex = reversed.findIndex(chapter => chapter.id === current.id);
-  return {
-    ...book,
-    chapters: reversed,
-    reverseToc: !book.reverseToc,
-    currentChapterIndex: nextIndex,
-    chapterTitle: current.title,
-    content: current.content,
-    progress: (nextIndex + 1) / reversed.length,
-    updatedAt: Date.now(),
-  };
+/** Document outline direction uses the legacy flag; text direction is display-only. */
+export function usesDocumentOutline(book: Book) {
+  return isLocalBook(book) && [book.originName, book.localUri, book.bookUrl].some(value => /\.(epub|pdf)(?:[?#]|$)/i.test(value ?? ''));
+}
+
+export function tocDisplayReversed(book: Book) {
+  return (usesDocumentOutline(book) ? book.reverseToc : book.reverseTocDisplay) === true;
+}
+
+/** Keep persisted chapter indices, cursor, cache order and update timestamp untouched. */
+export function reverseBookToc(book: Book): Book {
+  return usesDocumentOutline(book)
+    ? { ...book, reverseToc: !book.reverseToc }
+    : { ...book, reverseTocDisplay: !book.reverseTocDisplay };
 }

@@ -1,3 +1,4 @@
+import current from './fixtures/readRecordCurrent.native.json';
 import native from './fixtures/readRecords.native.json';
 import {
   decodeReadRecordAuthors,
@@ -9,6 +10,7 @@ import {
   formatNativeReadDuration,
   formatReadRecordDate,
   mergeReadRecordRows,
+  recordMatches,
   selectReadRecords,
 } from '../src/core/readRecord';
 
@@ -35,8 +37,10 @@ test('read badge identities match the unchanged native ReadRecordIndex', () => {
     }).toEqual({ row, contains: row.expected });
 });
 test('all signed Long duration strings match unchanged formatDuring', () => {
-  for (const row of native.duration)
-    expect(formatNativeReadDuration(row.value)).toBe(row.expected);
+  for (const row of current.duration)
+    expect(formatNativeReadDuration(row.value, row.days, row.seconds)).toBe(
+      row.expected,
+    );
 });
 test('finite collation pairs match the explicitly frozen ICU 77.1 profiles', () => {
   const chinese = new Intl.Collator('zh-Hans-CN'),
@@ -52,7 +56,7 @@ test('finite collation pairs match the explicitly frozen ICU 77.1 profiles', () 
 test('grouping, SQL LIKE HAVING and stable sorts match the original DAO SQL', () => {
   const chinese = new Intl.Collator('zh-Hans-CN'),
     localized = new Intl.Collator('en-US');
-  for (const row of native.database) {
+  for (const [index, row] of native.database.entries()) {
     const result = selectReadRecords(
       row.rows,
       row.query,
@@ -69,18 +73,21 @@ test('grouping, SQL LIKE HAVING and stable sorts match the original DAO SQL', ()
       rows: row.rows,
       query: row.query,
       sort: row.sort,
-      result: row.expected,
+      result: current.database[index],
     });
-    expect(row.rows.filter(item => item.bookName !== row.deleteName)).toEqual(
-      row.remaining,
-    );
+    const { author, remaining } = current.deletions[index];
+    expect(
+      row.rows.filter(
+        item => !recordMatches(item, { bookName: row.deleteName, author }),
+      ),
+    ).toEqual(remaining.map(i => row.rows[i]));
   }
 });
-test('device-scoped restoration matches the unchanged Restore block and DAO insert method', () => {
-  for (const row of native.restore)
+test('device, title and author restoration matches mergeRestoredReadRecord', () => {
+  for (const [index, row] of native.restore.entries())
     expect(
       mergeReadRecordRows(row.current, row.incoming, row.ownDeviceId),
-    ).toEqual(row.expected);
+    ).toEqual(current.restore[index].rows);
 });
 
 test('local Gregorian dates retain exact Long days across the frozen timezone profiles', () => {
@@ -130,6 +137,8 @@ test('SQLite SUM overflow and exact integer aggregation retain signed Long behav
         selectReadRecords(row.rows, '', 'name').map(
           ({ displayAuthor: _, ...item }) => item,
         ),
-      ).toEqual(row.expected);
+      ).toEqual(
+        row.expected?.map(item => ({ ...item, author: row.rows[0].author })),
+      );
   }
 });

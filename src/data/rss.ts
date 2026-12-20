@@ -3,6 +3,15 @@ import { appStorage } from './storage';
 
 const SOURCES_KEY = 'rss.sources.v1';
 const ARTICLES_KEY = 'rss.articles.v1';
+const RECORD_KEY = 'rss.record-enabled.v1';
+
+/** One global recording preference. Turning it off preserves existing history. */
+export const rssRecordEnabled = () => appStorage.getString(RECORD_KEY) !== 'false';
+/** Store as text to preserve backup scalar contracts. */
+export function setRssRecordEnabled(enabled: boolean) {
+  appStorage.set(RECORD_KEY, String(enabled));
+  return enabled;
+}
 export const DEFAULT_RSS_FAVORITE_GROUP = '默认分组';
 const text = (value: unknown) =>
   typeof value === 'string' ? value.trim() : '';

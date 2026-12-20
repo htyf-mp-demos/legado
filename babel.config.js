@@ -1,5 +1,5 @@
 module.exports = function (api) {
-  // Remote builds retain the verified host compiler; standalone builds use the template's matching 0.13 ABI.
+  // Remote builds retain the verified host compiler; standalone builds use the installed Worklets compiler.
   const remote = api.cache.using(() =>
     Boolean(process.env.APP_EXPOSES_OPTIONS),
   );

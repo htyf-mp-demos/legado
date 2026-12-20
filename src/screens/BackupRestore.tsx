@@ -43,10 +43,11 @@ import {
 } from '../data/remoteBackup';
 import { inspectLegacyBackupArchive } from '../core/legacyBackupArchive';
 import { loadLocalPassword } from '../data/localPassword';
-import { inspectBackupArchive, saveBackupArchive } from '../core/backupArchive';
+import { automaticArchives, inspectAutomaticArchive, inspectBackupArchive, saveBackupArchive } from '../core/backupArchive';
 import { useAppTheme } from '../theme/AppTheme';
 import {
   backupCategories,
+  backupCount,
   loadBackupPreferences,
   saveBackupPreferences,
   type BackupCategory,
@@ -62,6 +63,7 @@ const backupCategoryLabel: Record<
   | 'backupSettings'
   | 'backupPersistedCovers'
   | 'backupOtherCovers'
+  | 'backupReadRecordCovers'
   | 'backupBackgrounds'
   | 'backupCookies'
   | 'backupSourceVariables'
@@ -74,6 +76,7 @@ const backupCategoryLabel: Record<
   settings: 'backupSettings',
   persistedCovers: 'backupPersistedCovers',
   otherCovers: 'backupOtherCovers',
+  readRecordCovers: 'backupReadRecordCovers',
   backgrounds: 'backupBackgrounds',
   cookies: 'backupCookies',
   sourceVariables: 'backupSourceVariables',
@@ -110,6 +113,12 @@ export function BackupRestore({
   const [backupPreferences, setBackupPreferences] = useState(
     loadBackupPreferences,
   );
+  const [schedule, setSchedule] = useState<{ enabled: boolean; remote: boolean; days: string; invalid?: boolean }>();
+  const [keepDraft, setKeepDraft] = useState<string>();
+  const [localArchives, setLocalArchives] = useState<string[]>();
+  const reportLocalError = (error: unknown) => {
+    void jssdk.showToast({ type: 'error', title: t('backupFailed'), description: String(error) });
+  };
   const [legacyPassword, setLegacyPassword] = useState(loadLocalPassword);
   const [running, setRunning] = useState('');
   const [remoteError, setRemoteError] = useState('');
@@ -341,20 +350,20 @@ export function BackupRestore({
             />
           </View>
         ))}
-        <View style={[s.switchRow, { borderColor: colors.border }]}>
-          <Text style={[s.switchLabel, { color: colors.text }]}>
-            {t('automaticBackup')}
-          </Text>
-          <Switch
-            accessibilityLabel={t('automaticBackup')}
-            value={backupPreferences.autoBackup}
-            onValueChange={autoBackup =>
-              setBackupPreferences(
-                saveBackupPreferences({ ...backupPreferences, autoBackup }),
-              )
-            }
-          />
-        </View>
+        <Pressable accessibilityRole="button" style={[s.switchRow, { borderColor: colors.border }]}
+          onPress={() => setSchedule({ enabled: backupPreferences.autoBackup, remote: backupPreferences.autoBackupWebDav,
+            days: String(backupPreferences.autoBackupIntervalDays) })}>
+          <View style={s.switchLabel}>
+            <Text style={{ color: colors.text }}>{t('automaticBackup')}</Text>
+            <Text style={{ color: colors.muted }}>{backupPreferences.autoBackup ? t('backupIntervalSummary', {
+              target: t(backupPreferences.autoBackupWebDav ? 'backupLocalWebDav' : 'backupLocalOnly'),
+              days: backupPreferences.autoBackupIntervalDays }) : t('backupDisabled')}</Text>
+          </View>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={[s.secondary, { borderColor: colors.border }]}
+          onPress={() => void automaticArchives().then(setLocalArchives).catch(reportLocalError)}>
+          <Text style={[s.secondaryText, { color: colors.text }]}>{t('localAutomaticBackups')}</Text>
+        </Pressable>
         <View style={[s.switchRow, { borderColor: colors.border }]}>
           <Text style={[s.switchLabel, { color: colors.text }]}>
             {t('checkNewRemoteBackup')}
@@ -543,6 +552,22 @@ export function BackupRestore({
             }
           />
         </View>
+        <Pressable accessibilityRole="button" style={[s.switchRow, { borderColor: colors.border }]}
+          onPress={() => setKeepDraft(String(backupPreferences.webDavBackupKeepCount))}>
+          <View style={s.switchLabel}>
+            <Text style={{ color: colors.text }}>{t('webDavBackupKeepCount')}　{backupPreferences.webDavBackupKeepCount}</Text>
+            <Text style={{ color: colors.muted }}>{t('webDavBackupKeepSummary')}</Text>
+          </View>
+        </Pressable>
+        <View style={[s.switchRow, { borderColor: colors.border }]}>
+          <View style={s.switchLabel}>
+            <Text style={{ color: colors.text }}>{t('webDavBookAutoUpload')}</Text>
+            <Text style={{ color: colors.muted }}>{t('webDavBookUploadSummary')}</Text>
+          </View>
+          <Switch accessibilityLabel={t('webDavBookAutoUpload')} value={backupPreferences.webDavBookAutoUpload}
+            onValueChange={webDavBookAutoUpload => setBackupPreferences(
+              saveBackupPreferences({ ...loadBackupPreferences(), webDavBookAutoUpload }))} />
+        </View>
         <View style={[s.switchRow, { borderColor: colors.border }]}>
           <Text style={[s.switchLabel, { color: colors.text }]}>
             {t('webDavBookAutoRestore')}
@@ -647,6 +672,61 @@ export function BackupRestore({
           </Text>
         </Pressable>
       </ScrollView>
+      <InTreeSheet visible={schedule !== undefined} onDismiss={() => setSchedule(undefined)}>
+        {schedule ? <>
+          <View style={[s.switchRow, { borderColor: colors.border }]}>
+            <Text style={[s.switchLabel, { color: colors.text }]}>{t('automaticBackup')}</Text>
+            <Switch accessibilityLabel={t('automaticBackup')} value={schedule.enabled}
+              onValueChange={enabled => setSchedule({ ...schedule, enabled })} />
+          </View>
+          {[false, true].map(remote => <Pressable key={String(remote)} accessibilityRole="radio"
+            accessibilityState={{ checked: remote === schedule.remote }} style={[s.switchRow, { borderColor: colors.border }]}
+            onPress={() => setSchedule({ ...schedule, remote })}>
+            <Text style={{ color: colors.text }}>{remote === schedule.remote ? '◉' : '○'}　{t(remote ? 'backupLocalWebDav' : 'backupLocalOnly')}</Text>
+          </Pressable>)}
+          <Field numeric label={t('backupInterval')} value={schedule.days}
+            onChange={days => setSchedule({ ...schedule, days, invalid: false })} />
+          {schedule.invalid ? <Text accessibilityRole="alert" style={{ color: colors.danger }}>{t('backupInvalidDays')}</Text> : null}
+          <View style={s.actions}>
+            <Pressable accessibilityRole="button" style={s.secondary} onPress={() => setSchedule(undefined)}>
+              <Text style={{ color: colors.text }}>{t('cancel')}</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" style={s.primary} onPress={() => {
+              const days = backupCount(schedule.days);
+              if (!days) { setSchedule({ ...schedule, invalid: true }); return; }
+              setBackupPreferences(saveBackupPreferences({ ...loadBackupPreferences(), autoBackup: schedule.enabled,
+                autoBackupWebDav: schedule.remote, autoBackupIntervalDays: days }));
+              setSchedule(undefined);
+            }}><Text style={s.primaryText}>{t('confirm')}</Text></Pressable>
+          </View>
+        </> : null}
+      </InTreeSheet>
+      <InTreeSheet visible={keepDraft !== undefined} onDismiss={() => setKeepDraft(undefined)}>
+        <Field numeric label={t('webDavBackupKeepCount')} value={keepDraft ?? ''} onChange={setKeepDraft} />
+        <Text style={{ color: colors.muted }}>{t('webDavBackupKeepSummary')}</Text>
+        <View style={s.actions}>
+          <Pressable accessibilityRole="button" style={s.secondary} onPress={() => setKeepDraft(undefined)}>
+            <Text style={{ color: colors.text }}>{t('cancel')}</Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" style={s.primary} onPress={() => {
+            setBackupPreferences(saveBackupPreferences({ ...loadBackupPreferences(), webDavBackupKeepCount: backupCount(keepDraft) }));
+            setKeepDraft(undefined);
+          }}><Text style={s.primaryText}>{t('confirm')}</Text></Pressable>
+        </View>
+      </InTreeSheet>
+      <InTreeSheet visible={!!localArchives} onDismiss={() => setLocalArchives(undefined)}>
+        <Text style={[s.sheetTitle, { color: colors.text }]}>{t('localAutomaticBackups')}</Text>
+        {localArchives?.length ? localArchives.map(name =>
+          <Pressable key={name} accessibilityRole="button" disabled={!!running} style={[s.remoteEntry, { borderColor: colors.border }]}
+            onPress={() => {
+              setRunning(t('readingZipBackup'));
+              void inspectAutomaticArchive(name).then(preview => {
+                setLocalArchives(undefined);
+                setPending(preview);
+              }).catch(reportLocalError).finally(() => setRunning(''));
+            }}><Text style={{ color: colors.text }}>{name}</Text></Pressable>
+        ) : <Text style={{ color: colors.muted }}>{t('noLocalAutomaticBackups')}</Text>}
+      </InTreeSheet>
       <InTreeSheet
         visible={!!pending}
         onDismiss={() => {
@@ -783,12 +863,14 @@ function Field({
   value,
   onChange,
   placeholder,
+  numeric = false,
   secure = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
+  numeric?: boolean;
   secure?: boolean;
 }) {
   const { colors } = useAppTheme();
@@ -800,6 +882,7 @@ function Field({
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
+        keyboardType={numeric ? 'number-pad' : 'default'}
         secureTextEntry={secure}
         autoCapitalize="none"
         autoCorrect={false}

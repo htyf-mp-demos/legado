@@ -124,7 +124,9 @@ test('standalone debug build works with the updated native Worklets array ABI', 
       for (const callback of pair) {
         expect(callback.__closure).toBeDefined();
         expect(Array.isArray(callback.__closure)).toBe(true);
-        expect(callback.__pluginVersion).toBe('0.13.1');
+        expect(callback.__pluginVersion).toBe(
+          require('../package.json').dependencies['react-native-worklets'],
+        );
       }
     expect(reactions[0][0]()).toBe(-999);
   } finally {

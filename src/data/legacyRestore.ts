@@ -1,3 +1,4 @@
+import { MEMOS_KEY } from '../core/bookMemos';
 import {
   commitRestoreEntries,
   parseBackup,
@@ -13,14 +14,6 @@ import {
   restoreBookIdentities,
 } from '../core/restoreBackupEntries';
 import { parseLegacyJson } from '../core/legacyJson';
-import {
-  normalizeReadRecord,
-  coalesceReadRecordRows,
-  readRecordLong,
-  type ReadRecord,
-} from '../core/readRecord';
-import { readRecordAuthorIsBlank } from '../core/readRecordAuthors';
-
 const RECORDS = 'reading.records.v1';
 const DEVICE = 'reading.record-device.v1';
 // Restore.kt mutates these tables before its per-record loop. autoTask.json is prefetched
@@ -46,6 +39,10 @@ const AFTER_COOKIES = [
   'legacy.runtime-source-cache.v1',
   'reader.preferences.v1',
   'legacy.read-config.v1',
+  'reading.record-layout.v1',
+  'reading.record-enabled.v1',
+  'rss.record-enabled.v1',
+  'general.preferences.v1',
 ];
 const NON_FATAL = new Set([
   'annotations.highlights.v1',
@@ -129,10 +126,12 @@ async function applyLegacyBackup(
   );
   const known = new Set([
     ...BEFORE_RECORDS,
+    MEMOS_KEY,
     RECORDS,
     ...AFTER_RECORDS,
     ...AFTER_COOKIES,
     'legacy.keep-light.v1',
+    'legacy.reader-flags.v1',
     'auto.tasks.v1',
   ]);
   for (const key of Object.keys(incoming))
@@ -178,7 +177,20 @@ async function applyLegacyBackup(
     }
   };
   try {
-    for (const key of BEFORE_RECORDS) category(key);
+    for (const key of BEFORE_RECORDS) {
+      category(key);
+      if (key === 'library.v1' && incoming[key] && incoming[MEMOS_KEY]) {
+        const prepared = prepareRestoreEntries(
+          current,
+          { [key]: incoming[key], [MEMOS_KEY]: incoming[MEMOS_KEY] },
+          ignore,
+          ownDevice,
+          bookIds,
+        );
+        if (prepared[MEMOS_KEY])
+          commitPrepared(MEMOS_KEY, { [MEMOS_KEY]: prepared[MEMOS_KEY] });
+      }
+    }
     const entry = incoming[RECORDS];
     if (entry) {
       if (entry.type !== 'string') throw new Error('旧版阅读记录应为对象数组');
@@ -186,7 +198,7 @@ async function applyLegacyBackup(
       if (!Array.isArray(records)) throw new Error('旧版阅读记录应为对象数组');
       for (const row of records) {
         const value = { type: 'string' as const, value: JSON.stringify([row]) };
-        // Validate null Strings before testing the source own-counter/no-insert branch.
+        // Each physical counter may carry a newer snapshot or display edit even when time is unchanged.
         const changes = prepareRestoreEntries(
           current,
           { [RECORDS]: value },
@@ -194,25 +206,6 @@ async function applyLegacyBackup(
           ownDevice,
           bookIds,
         );
-        const normalized = normalizeReadRecord(row)!;
-        const previous =
-          current[RECORDS]?.type === 'string'
-            ? coalesceReadRecordRows(
-                parseLegacyJson(current[RECORDS].value) as ReadRecord[],
-              ).find(
-                item =>
-                  (item.deviceId ?? '') === (normalized.deviceId ?? '') &&
-                  item.bookName === normalized.bookName,
-              )
-            : undefined;
-        if (
-          previous &&
-          (normalized.deviceId ?? '') === ownDevice &&
-          readRecordLong(previous.readTime) >=
-            readRecordLong(normalized.readTime) &&
-          readRecordAuthorIsBlank(normalized.author)
-        )
-          continue;
         commitPrepared(RECORDS, changes);
       }
     }
@@ -220,19 +213,69 @@ async function applyLegacyBackup(
     for (const key of Object.keys(incoming))
       if (key.startsWith('source-cookie.v1.')) category(key);
     for (const key of AFTER_COOKIES) category(key);
+    // Only mangaRightToLeft belongs to BackupConfig.readPrefKeys. Shared flags
+    // survive the ignore-read-config option just like keep_light.
+    const shared = incoming['legacy.reader-flags.v1'];
+    if (shared) {
+      if (shared.type !== 'string') throw new Error('旧版阅读开关无效');
+      const values = JSON.parse(shared.value);
+      const allowed = [
+        'mangaHorizontal',
+        'disableHorizontalPageSnap',
+        'paragraphReadMode',
+        'paragraphReadProgress',
+        'paragraphReadControls',
+      ];
+      if (
+        !values ||
+        typeof values !== 'object' ||
+        Array.isArray(values) ||
+        Object.entries(values).some(
+          ([key, value]) =>
+            !allowed.includes(key) || typeof value !== 'boolean',
+        )
+      )
+        throw new Error('旧版阅读开关无效');
+      commitPrepared(
+        'reader.preferences.v1',
+        prepareRestoreEntries(
+          current,
+          { 'reader.preferences.v1': shared },
+          { ...ignore, readConfig: false },
+          ownDevice,
+          bookIds,
+        ),
+      );
+    }
     const keepLight = incoming['legacy.keep-light.v1'];
     if (keepLight) {
       if (keepLight.type !== 'string') throw new Error('旧版屏幕超时无效');
       const seconds: unknown = JSON.parse(keepLight.value);
-      if (seconds !== -1 && seconds !== 0 && seconds !== 60 && seconds !== 300 && seconds !== 600)
+      if (
+        seconds !== -1 &&
+        seconds !== 0 &&
+        seconds !== 60 &&
+        seconds !== 300 &&
+        seconds !== 600
+      )
         throw new Error('旧版屏幕超时无效');
       // BackupConfig.readPrefKeys does not include keep_light: it restores even
       // when the separate readConfig.json restoration is ignored.
-      commitPrepared('reader.preferences.v1', prepareRestoreEntries(
-        current,
-        {'reader.preferences.v1': {type:'string',value:JSON.stringify({screenTimeoutSeconds:seconds})}},
-        {...ignore, readConfig:false}, ownDevice, bookIds,
-      ));
+      commitPrepared(
+        'reader.preferences.v1',
+        prepareRestoreEntries(
+          current,
+          {
+            'reader.preferences.v1': {
+              type: 'string',
+              value: JSON.stringify({ screenTimeoutSeconds: seconds }),
+            },
+          },
+          { ...ignore, readConfig: false },
+          ownDevice,
+          bookIds,
+        ),
+      );
     }
     await restoreMedia?.();
     const tasks = incoming['auto.tasks.v1'];

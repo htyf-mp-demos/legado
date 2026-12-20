@@ -26,7 +26,7 @@ import {
 const clean = (uri: string) =>
   decodeURIComponent(uri.replace(/^file:\/\//, ''));
 const database = /(?:\.db(?:-(?:shm|wal))?|\.sqlite\d*)$/i;
-const mediaNames = new Set(['covers', 'bg']);
+const mediaNames = new Set(['covers', 'bg', 'readRecordCovers']);
 const basename = (value: string) =>
   value.replace(/\\/g, '/').split('/').pop() ?? '';
 export type LegacyMediaPlan = {
@@ -150,6 +150,10 @@ export async function inspectLegacyBackupDirectory(
     targetDirectory = `${DocumentDirectoryPath}/LegadoImportedMedia/${token}`;
   const coverFiles: Record<string, string> = {},
     bgFiles: Record<string, string> = {};
+  const recordFiles: Record<string, string> = Object.create(null);
+  if (directories.includes('readRecordCovers'))
+    for (const file of await filesBelow(`${destination}/readRecordCovers`))
+      if (!file.relative.includes('/')) recordFiles[file.relative] = file.relative;
   if (directories.includes('covers'))
     for (const file of await filesBelow(`${destination}/covers`))
       if (!file.relative.includes('/'))
@@ -197,6 +201,9 @@ export async function inspectLegacyBackupDirectory(
     {
       coverRoot: `${targetDirectory}/covers`,
       coverFiles,
+      recordRoot: `${targetDirectory}/readRecordCovers`,
+      recordFiles,
+      existingRecordFiles: await currentCoverFiles('readRecordCovers'),
       existingCoverFiles: await currentCoverFiles(),
       bgRoot: `${targetDirectory}/bg`,
       bgFiles,
@@ -221,9 +228,9 @@ export async function inspectLegacyBackupDirectory(
   return preview;
 }
 
-async function currentCoverFiles() {
-  const result: Record<string, string> = {};
-  const root = `${DocumentDirectoryPath}/covers`;
+async function currentCoverFiles(name = 'covers') {
+  const result: Record<string, string> = Object.create(null);
+  const root = `${DocumentDirectoryPath}/${name}`;
   if (await exists(root))
     for (const file of await readDir(root))
       if (file.isFile()) result[file.name] = file.path;

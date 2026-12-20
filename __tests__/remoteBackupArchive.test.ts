@@ -9,7 +9,7 @@ jest.mock('../src/data/backup', () => ({
   parseBackup: () => ({ format: 'legado-htyf-backup' }),
 }));
 jest.mock('../src/data/backupPreferences', () => ({
-  loadBackupPreferences: () => ({ onlyLatest: true, deviceName: 'phone' }),
+  loadBackupPreferences: () => ({ onlyLatest: true, deviceName: 'phone', webDavBackupKeepCount: 2 }),
 }));
 jest.mock('../src/data/localPassword', () => ({
   loadLocalPassword: () => 'local-password',
@@ -25,6 +25,7 @@ jest.mock('../src/data/remoteBackup', () => ({
   normalizeWebDavConfig: (config: unknown) => config,
   webDavBackupUrl: () => 'https://dav.test/legado/backup-htyf.json',
   webDavAuthorization: () => ({ Authorization: 'Basic fixture' }),
+  pruneWebDavBackups: jest.fn(),
   ensureWebDavDirectory: jest.fn(),
   listWebDavBackups: jest.fn(async () => []),
   downloadWebDavBackupEntry: jest.fn(async () => 'legacy-json'),
@@ -35,6 +36,7 @@ import {
   inspectLocalBackupArchive,
 } from '../src/core/backupArchive';
 import {
+  pruneWebDavBackups,
   downloadWebDavBackupEntry,
   ensureWebDavDirectory,
   listWebDavBackups,
@@ -73,6 +75,7 @@ test('uploads real ZIP file bytes with PUT rather than wrapping binary in multip
     'backup2026-10-28-我的设备.zip',
   );
   expect(createBackupArchive).toHaveBeenCalledWith('snapshot');
+  expect(pruneWebDavBackups).toHaveBeenCalledWith(config, 'backup2026-10-28-我的设备.zip', 2);
   expect(uploadFiles).toHaveBeenCalledWith(
     expect.objectContaining({
       method: 'PUT',
@@ -101,6 +104,7 @@ test.each(['directory', 'http'])(
         promise: Promise.resolve({ statusCode: 500 }),
       });
     await expect(uploadWebDavArchive(config)).rejects.toThrow();
+    expect(pruneWebDavBackups).not.toHaveBeenCalled();
     expect(unlink).toHaveBeenCalledWith('/cache/created.zip');
   },
 );

@@ -321,3 +321,66 @@ test('background references outside app-owned documents do not add unrelated fil
     archived.media?.files.every(file => !file.path.startsWith('bg/')),
   ).toBe(true);
 });
+
+test('history cover backup is opt-in, rejects traversal, remaps only referenced files and keeps Long values exact', async () => {
+  expect(defaultBackupPreferences.categories.readRecordCovers).toBe(false);
+  const payload = snapshot();
+  const root = '/docs/readRecordCovers/';
+  mockPut(root + 'a.cover', 'history');
+  mockPut(root + 'extra.cover', 'unused');
+  mockPut('/other/readRecordCovers/b', 'not app owned');
+  payload.entries['reading.records.v1'] = {
+    type: 'string',
+    value: JSON.stringify(
+      [
+        root + 'a.cover',
+        root + 'absent',
+        '/other/readRecordCovers/b',
+        'data:image/png;base64,abc',
+        'https://a',
+        '/docs/../readRecordCovers/b',
+      ].map(coverUrl => ({ coverUrl, readTime: '9007199254740993' })),
+    ),
+  };
+  const rows = (value: BackupPayload) =>
+    JSON.parse(String(value.entries['reading.records.v1'].value)) as {
+      coverUrl?: string;
+      readTime: string;
+    }[];
+  const urls = (value: BackupPayload) => rows(value).map(row => row.coverUrl);
+  const off = await prepareBackupMedia(
+    payload,
+    '/off',
+    defaultBackupPreferences,
+  );
+  expect(urls(off)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    'https://a',
+    undefined,
+  ]);
+  const saved = await prepareBackupMedia(payload, '/on', {
+    ...defaultBackupPreferences,
+    categories: {
+      ...defaultBackupPreferences.categories,
+      readRecordCovers: true,
+    },
+  });
+  expect(
+    saved.media?.files.filter(file =>
+      file.path.startsWith('readRecordCovers/'),
+    ),
+  ).toHaveLength(1);
+  const restored = await restoreBackupMediaPaths(saved, '/on', '/other-device');
+  expect(urls(restored)).toEqual([
+    expect.stringMatching(/^file:\/\/\/other-device\/readRecordCovers\//),
+    undefined,
+    undefined,
+    'data:image/png;base64,abc',
+    'https://a',
+    undefined,
+  ]);
+  expect(rows(restored)[0].readTime).toBe('9007199254740993');
+});

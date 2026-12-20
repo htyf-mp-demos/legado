@@ -1,7 +1,31 @@
 import type {ScreenTimeoutSeconds} from './readerKeepAwake';
 
+const readerFlags = new Map([
+  ['enableMangaHorizontalScroll', 'mangaHorizontal'],
+  ['disableHorizontalPageSnap', 'disableHorizontalPageSnap'],
+  ['mangaRightToLeft', 'mangaRightToLeft'],
+  ['showBookMemo','showBookMemo'],
+  ['paragraphReadMode', 'paragraphReadMode'],
+  ['paragraphReadControls', 'paragraphReadControls'],
+  ['paragraphReadProgress', 'paragraphReadProgress'],
+]);
+
+const recordFlags = new Map([
+  ['readRecordSimpleLayout', 'simple'],
+  ['readRecordUseDays', 'useDays'],
+  ['readRecordShowSeconds', 'showSeconds'],
+  ['readRecordFixedCard', 'fixed'],
+]);
+const recordToggles = new Map([
+  ['enableReadRecord', 'reading.record-enabled.v1'],
+  ['enableRssReadRecord', 'rss.record-enabled.v1'],
+]);
+
 /** Parse the ordinary Android SharedPreferences XML snapshot without DTDs. */
-export function parseNativeKeepLightSnapshot(xml: string): {value?: ScreenTimeoutSeconds; warning?: string} {
+export function parseNativeKeepLightSnapshot(xml: string) {
+  const layout: Record<string, boolean> = {}, toggles: Record<string, boolean> = {};
+  let bookMetadataSync: string | undefined;
+  const flags: Record<string, boolean> = {};
   if (xml.length > 2_000_000) throw new Error('配置文件过大');
   let pos = xml.charCodeAt(0) === 0xfeff ? 1 : 0;
   let rootSeen = false, rootClosed = false, otherCount = 0, nodeCount = 0;
@@ -30,7 +54,13 @@ export function parseNativeKeepLightSnapshot(xml: string): {value?: ScreenTimeou
     if (!node || node.name !== name) return fail();
     if (!stack.length) {if (name !== 'map') return fail(); rootClosed = true;}
     else if (stack.length === 1) {
-      if (node.key === 'keep_light') keep = {type: node.name,text: node.text};
+      const key = readerFlags.get(node.key ?? '');
+      const record = recordFlags.get(node.key ?? ''), toggle = recordToggles.get(node.key ?? '');
+      if (record && node.name === 'boolean') layout[record] = node.text === 'true';
+      else if (toggle && node.name === 'boolean') toggles[toggle] = node.text === 'true';
+      else if (node.key === 'bookMetadataSync' && node.name === 'string' && ['always','never','ask'].includes(node.text)) bookMetadataSync = node.text;
+      else if (key && node.name === 'boolean') flags[key] = node.text === 'true';
+      else if (node.key === 'keep_light') keep = {type: node.name,text: node.text};
       else otherCount++;
     }
   };
@@ -105,7 +135,7 @@ export function parseNativeKeepLightSnapshot(xml: string): {value?: ScreenTimeou
     } else if (name === 'boolean' && attrs.value !== 'true' && attrs.value !== 'false') return fail();
     if (stack.length >= 3) return fail();
     if (++nodeCount > 25_000) return fail();
-    stack.push({name,key:attrs.name,text:''});
+    stack.push({name,key:attrs.name,text:name === 'boolean' ? attrs.value : ''});
     if (selfClosing) close(name);
   }
   if (!rootSeen || !rootClosed || stack.length) return fail();
@@ -118,5 +148,5 @@ export function parseNativeKeepLightSnapshot(xml: string): {value?: ScreenTimeou
     }
     if (value === undefined) warning = 'config.xml 中的屏幕超时值暂不支持；其他设置尚未恢复';
   }
-  return {value,warning};
+  return {value,warning,flags,layout,toggles,bookMetadataSync};
 }

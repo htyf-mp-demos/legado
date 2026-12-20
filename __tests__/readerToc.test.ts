@@ -116,7 +116,7 @@ test('groups volumes, collapses non-current groups and expands matches', () => {
   expect(readableChapterIndex(grouped, 2, -1)).toBe(1);
 });
 
-test('reverses the stored toc and keeps the same current chapter selected', () => {
+test('reverses display without mutating chapters, cursor, page or source direction', () => {
   const book: Book = {
     id: 'book',
     name: '书',
@@ -129,19 +129,14 @@ test('reverses the stored toc and keeps the same current chapter selected', () =
     progress: 2 / 3,
     updatedAt: 1,
   };
-  const reversed = reverseBookToc(book, 1);
-  expect(reversed.chapters?.map(chapter => chapter.id)).toEqual([
-    'c',
-    'b',
-    'a',
-  ]);
-  expect(reversed).toMatchObject({
-    currentChapterIndex: 1,
-    chapterTitle: '正文 第二章',
-    content: 'B',
-    reverseToc: true,
-  });
-  expect(
-    reverseBookToc(reversed, 1).chapters?.map(chapter => chapter.id),
-  ).toEqual(['a', 'b', 'c']);
+  const reversed = reverseBookToc(book);
+  expect(reversed).toEqual({ ...book, reverseTocDisplay: true });
+  expect(reversed.chapters).toBe(book.chapters);
+  expect(reverseBookToc(reversed).reverseTocDisplay).toBe(false);
+  expect(reverseBookToc({ ...book, origin: 'local', originName: 'file.epub' })).toMatchObject({ reverseToc: true });
+  const grouped = [{ id: 'v1', title: '卷一', content: '', isVolume: true },
+    ...chapters.slice(0, 2), { id: 'v2', title: '卷二', content: '', isVolume: true }, chapters[2]];
+  const order = (q: string) => readerTocEntries(grouped, q, c => c.title, { reverseDisplay: true }).map(entry => entry.index);
+  expect(order('')).toEqual([3, 4, 0, 2, 1]);
+  expect(order('正文')).toEqual([0, 2, 1]);
 });

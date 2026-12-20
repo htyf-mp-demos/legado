@@ -106,6 +106,11 @@ export function ReaderSettings({ back }: { back: () => void }) {
           value={preferences.textBold}
           change={textBold => change({ textBold })}
         />
+        <Text style={[s.label, { color: colors.text }]}>{t('titleWeight')}</Text>
+        <Choices values={[['-1', t('titleWeightFollow')], ['0', t('titleWeightNormal')],
+          ['1', t('titleWeightBold')], ['2', t('titleWeightLight')]]}
+          selected={String(preferences.titleBold)}
+          choose={weight => change({ titleBold: Number(weight) as ReaderPreferences['titleBold'] })} />
         <Toggle
           label={t('textFullJustify')}
           value={preferences.textFullJustify}
@@ -190,6 +195,16 @@ export function ReaderSettings({ back }: { back: () => void }) {
         >
           {t('readingMode')}
         </Text>
+        <Toggle label={t('showBookMemo')} value={preferences.showBookMemo}
+          change={showBookMemo => change({ showBookMemo })} />
+        <Text style={{ color: colors.muted }}>{t('showBookMemoSummary')}</Text>
+        <Toggle label={t('paragraphReadMode')} value={preferences.paragraphReadMode}
+          change={paragraphReadMode => change({ paragraphReadMode })} />
+        <Text style={{ color: colors.muted }}>{t('paragraphReadSummary')}</Text>
+        <Toggle label={t('paragraphReadControls')} disabled={!preferences.paragraphReadMode}
+          value={preferences.paragraphReadControls} change={paragraphReadControls => change({ paragraphReadControls })} />
+        <Toggle label={t('paragraphReadProgress')} disabled={!preferences.paragraphReadMode}
+          value={preferences.paragraphReadProgress} change={paragraphReadProgress => change({ paragraphReadProgress })} />
         <Choices
           values={[
             ['scroll', t('scrollReading')],
@@ -437,6 +452,12 @@ export function ReaderSettings({ back }: { back: () => void }) {
           value={preferences.mangaHorizontal}
           change={mangaHorizontal => change({ mangaHorizontal })}
         />
+        {preferences.mangaHorizontal ? <>
+          <Toggle label={t('mangaRightToLeft')} value={preferences.mangaRightToLeft}
+            change={mangaRightToLeft => change({ mangaRightToLeft })} />
+          <Toggle label={t('disableHorizontalPageSnap')} value={preferences.disableHorizontalPageSnap}
+            change={disableHorizontalPageSnap => change({ disableHorizontalPageSnap })} />
+        </> : null}
         <Toggle
           label={t('hideMangaTitle')}
           value={preferences.disableMangaTitle}

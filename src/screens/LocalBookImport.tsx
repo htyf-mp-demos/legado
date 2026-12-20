@@ -19,6 +19,7 @@ import {
   importSupportedBook,
   SUPPORTED_BOOK_FILE,
 } from '../core/localBookImport';
+import { uploadImportedBooks } from '../core/importBookUpload';
 import { loadTxtTocRules } from '../data/txtTocRules';
 import type { Book } from '../types';
 import { useAppTheme } from '../theme/AppTheme';
@@ -71,6 +72,7 @@ export function LocalBookImport({
       setMessages(nextMessages);
       if (books.length) {
         imported(books);
+        void uploadImportedBooks(books);
         void jssdk.showToast({
           type: 'success',
           title: t('booksImported', { count: books.length }),

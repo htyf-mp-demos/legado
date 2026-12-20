@@ -11,6 +11,17 @@ import {
   View,
 } from 'react-native';
 import { InTreeSheet } from '../components/InTreeSheet';
+import type { Book } from '../types';
+import { ReadRecordCover } from '../components/ReadRecordCover';
+import {
+  recordGroup,
+  renameReadRecordGroup,
+  removeLegacyAuthor,
+} from '../core/readRecord';
+import {
+  READ_RECORD_AUTHOR_PREFIX,
+  decodeReadRecordAuthors,
+} from '../core/readRecordAuthors';
 import { PageHeader } from '../components/PageHeader';
 import { SourceIcon } from '../components/SourceIcon';
 import {
@@ -20,7 +31,11 @@ import {
   loadReadRecords,
   loadReadRecordSort,
   readRecordEnabled,
-  removeReadRecordsByName,
+  deleteReadRecord,
+  saveReadRecords,
+  loadRecordLayout,
+  saveRecordLayout,
+  recordShelfIndex,
   saveReadRecordEnabled,
   saveReadRecordSort,
   selectReadRecords,
@@ -32,11 +47,15 @@ import { useAppTheme } from '../theme/AppTheme';
 import { useCapsule } from '../hooks/useCapsule';
 import { readRecordMenuFrame } from '../layout/readRecordMenu';
 
-/** Source reading records: native name aggregation, local menus and confirmed delete-by-name. */
+/** Source reading records: display identities, compact/enhanced layouts, and per-author actions. */
 export function ReadRecords({
   back,
   open,
+  books = [],
+  onFocus,
 }: {
+  books?: Book[];
+  onFocus?: (refresh: () => void) => () => void;
   back: () => void;
   open: (record: ReadRecordShow) => void;
 }) {
@@ -44,19 +63,125 @@ export function ReadRecords({
     { header, capsule, window, insets } = useCapsule();
   const [records, setRecords] = useState(loadReadRecords),
     [query, setQuery] = useState(''),
-    [filter, setFilter] = useState('');
+    [layout, setLayout] = useState(loadRecordLayout);
+  const [edit, setEdit] = useState<{
+    record: ReadRecordShow;
+    name: string;
+    author: string;
+    error?: string;
+  }>();
+  const [authorDialog, setAuthorDialog] = useState<{
+    record: ReadRecordShow;
+    removed?: string;
+  }>();
+  useEffect(
+    () =>
+      onFocus?.(() => {
+        setRecords(loadReadRecords());
+        setLayout(loadRecordLayout());
+      }),
+    [onFocus],
+  );
   const [sort, setSort] = useState(loadReadRecordSort),
     [enabled, setEnabled] = useState(readRecordEnabled);
   const [remove, setRemove] = useState<ReadRecordShow | null>(null),
     [clear, setClear] = useState(false),
     [menu, setMenu] = useState<'sort' | 'more' | null>(null);
-  // Native initAllTime runs once on activity creation. Deleting/sorting refreshes only the list.
-  const [total] = useState(() => totalReadRecordTime(records));
   const [searchFocused, setSearchFocused] = useState(false);
-  const visible = useMemo(
-    () => selectReadRecords(records, filter, sort),
-    [records, filter, sort],
+  const shelf = useMemo(() => recordShelfIndex(books), [books]);
+  const total = useMemo(() => totalReadRecordTime(records), [records]);
+  const top = useMemo(
+    () => selectReadRecords(records, '', 'duration'),
+    [records],
   );
+  const visible = useMemo(
+    () => selectReadRecords(records, query, sort),
+    [records, query, sort],
+  );
+  const duration = (time: ReadRecordShow['readTime']) =>
+    formatNativeReadDuration(time, layout.useDays, layout.showSeconds);
+  const editRecord = (record: ReadRecordShow) =>
+    setEdit({ record, name: record.bookName, author: record.displayAuthor });
+  const saveEdit = () => {
+    if (!edit) return;
+    const name = edit.name.trim(),
+      author = edit.author.trim();
+    if (!name) {
+      setEdit({ ...edit, error: t('bookNameRequired') });
+      return;
+    }
+    try {
+      const changed = renameReadRecordGroup(loadReadRecords(), edit.record, {
+        bookName: name,
+        author:
+          author === edit.record.displayAuthor ? edit.record.author : author,
+      });
+      setRecords(saveReadRecords(changed));
+      setEdit(undefined);
+    } catch (e) {
+      setEdit({ ...edit, error: String(e) });
+    }
+  };
+  const positions = [
+    { width: 60, height: 80, left: 46, top: 8, rotate: '8deg' },
+    { width: 54, height: 72, left: 28, top: 20, rotate: '-3deg' },
+    { width: 48, height: 64, left: 4, top: 30, rotate: '-10deg' },
+  ];
+  const count = String(top.length);
+  const [before, after] = t('historyCount', { count: top.length }).split(count);
+  const summary = !layout.simple ? (
+    <View style={[s.card, { backgroundColor: colors.background }]}>
+      {dark ? (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: '#ffffff14', borderRadius: 16 },
+          ]}
+        />
+      ) : null}
+      <View style={s.textColumn}>
+        <Text style={{ fontSize: 13, color: colors.muted }}>
+          {t('historyAchievement')}
+        </Text>
+        <Text style={{ fontSize: 18, marginTop: 12, color: colors.text }}>
+          {before}
+          <Text style={{ fontSize: 25.2, color: colors.primary }}>{count}</Text>
+          {after}
+        </Text>
+        <Text style={{ fontSize: 13, marginTop: 8, color: colors.muted }}>
+          {t('historyTotal', { time: duration(total) })}
+        </Text>
+      </View>
+      <View
+        style={{ width: 112, height: 108, marginLeft: 8, alignSelf: 'center' }}
+      >
+        {top
+          .slice(0, 3)
+          .map((record, index) => {
+            const { rotate, ...bounds } = positions[index];
+            return (
+              <View
+                key={recordGroup(record)}
+                style={{
+                  position: 'absolute',
+                  ...bounds,
+                  transform: [{ rotate }],
+                }}
+              >
+                <ReadRecordCover
+                  record={record}
+                  book={shelf.get(recordGroup(record))}
+                  width={bounds.width}
+                  height={bounds.height}
+                />
+              </View>
+            );
+          })
+          .reverse()}
+      </View>
+    </View>
+  ) : null;
   useEffect(() => {
     if (!menu) return;
     const subscription = BackHandler.addEventListener(
@@ -76,7 +201,7 @@ export function ReadRecords({
   const chooseSort = (value: ReadRecordSort) => {
     setSort(saveReadRecordSort(value));
     setRecords(loadReadRecords());
-    setFilter('');
+
     closeMenu();
   };
   const menuFrame = readRecordMenuFrame(
@@ -126,7 +251,6 @@ export function ReadRecords({
           onChangeText={value => {
             setQuery(value);
             setRecords(loadReadRecords());
-            setFilter(value);
           }}
           returnKeyType="search"
           onSubmitEditing={() => Keyboard.dismiss()}
@@ -169,7 +293,6 @@ export function ReadRecords({
                 onPress={() => {
                   setQuery('');
                   setRecords(loadReadRecords());
-                  setFilter('');
                 }}
               >
                 <SourceIcon
@@ -192,108 +315,221 @@ export function ReadRecords({
           </View>
         ) : null}
       </View>
-      <View style={s.summary}>
-        <View style={s.textColumn}>
-          <Text style={[s.cell, { color: colors.text }]}>
-            {t('totalReadingTime')}
-          </Text>
-          <Text style={[s.cell, { color: colors.muted }]}>
-            {formatNativeReadDuration(total)}
-          </Text>
+      {layout.simple ? (
+        <View style={s.summary}>
+          <View style={s.textColumn}>
+            <Text style={[s.cell, { color: colors.text }]}>
+              {t('totalReadingTime')}
+            </Text>
+            <Text style={[s.cell, { color: colors.muted }]}>
+              {duration(total)}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={t('clearReadRecords')}
+            style={s.touch}
+            onPress={() => setClear(true)}
+          >
+            <Text style={{ color: colors.text }}>{t('readRecordClear')}</Text>
+          </Pressable>
         </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t('clearReadRecords')}
-          style={s.touch}
-          onPress={() => setClear(true)}
-        >
-          <Text style={{ color: colors.text }}>{t('readRecordClear')}</Text>
-        </Pressable>
-      </View>
+      ) : layout.fixed ? (
+        summary
+      ) : null}
       <FlatList
+        ListHeaderComponent={!layout.fixed && summary ? summary : undefined}
+        ListEmptyComponent={
+          <Text
+            style={{
+              textAlign: 'center',
+              color: colors.muted,
+              paddingVertical: 32,
+            }}
+          >
+            {t('historyEmpty')}
+          </Text>
+        }
         data={visible}
-        keyExtractor={item => item.bookName}
+        keyExtractor={recordGroup}
         contentContainerStyle={{ paddingBottom: insets.bottom }}
         keyboardShouldPersistTaps="handled"
-        renderItem={({ item }) => (
-          <Pressable
-            key={item.bookName}
-            accessibilityRole="button"
-            accessibilityLabel={t('openReadRecord', { name: item.bookName })}
-            accessibilityValue={{
-              text: [
-                item.displayAuthor
-                  ? t('readRecordAuthor', { author: item.displayAuthor })
-                  : '',
-                `${t('readRecordDurationLabel')}${formatNativeReadDuration(item.readTime)}`,
-                `${t('readRecordLastReadLabel')}${formatReadRecordDate(item.lastRead)}`,
-              ]
-                .filter(Boolean)
-                .join(', '),
-            }}
-            accessibilityActions={[
-              {
-                name: 'delete',
-                label: t('deleteNamed', { name: item.bookName }),
-              },
-            ]}
-            onAccessibilityAction={({ nativeEvent }) => {
-              if (nativeEvent.actionName === 'delete') setRemove(item);
-            }}
-            style={s.item}
-            onPress={() => open(item)}
-          >
-            <View style={s.textColumn}>
-              <Text numberOfLines={1} style={[s.cell, { color: colors.text }]}>
-                {item.bookName}
-              </Text>
-              {item.displayAuthor ? (
-                <Text
-                  numberOfLines={1}
-                  style={[s.cell, { color: colors.muted }]}
-                >
-                  {t('readRecordAuthor', { author: item.displayAuthor })}
-                </Text>
-              ) : null}
-              <View style={s.detailRow}>
-                <Text
-                  numberOfLines={1}
-                  style={[s.cell, { color: colors.muted }]}
-                >
-                  {t('readRecordDurationLabel')}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[s.cell, s.flex, { color: colors.muted }]}
-                >
-                  {formatNativeReadDuration(item.readTime)}
-                </Text>
-              </View>
-              <View style={s.detailRow}>
-                <Text
-                  numberOfLines={1}
-                  style={[s.cell, { color: colors.muted }]}
-                >
-                  {t('readRecordLastReadLabel')}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[s.cell, s.flex, { color: colors.muted }]}
-                >
-                  {formatReadRecordDate(item.lastRead)}
-                </Text>
-              </View>
-            </View>
+        renderItem={({ item }) => {
+          const book = shelf.get(recordGroup(item));
+          const author = item.author.startsWith(READ_RECORD_AUTHOR_PREFIX)
+            ? t('historyCombined', { author: item.displayAuthor })
+            : item.displayAuthor || t('historyNoAuthor');
+          const chapter = book?.chapterTitle?.trim()
+            ? book.chapterTitle
+            : item.lastChapterTitle?.trim()
+              ? item.lastChapterTitle
+              : t('historyNoChapter');
+          return (
             <Pressable
+              key={recordGroup(item)}
               accessibilityRole="button"
-              accessibilityLabel={t('deleteNamed', { name: item.bookName })}
-              style={s.touch}
-              onPress={() => setRemove(item)}
+              accessibilityLabel={t('openReadRecord', { name: item.bookName })}
+              accessibilityValue={{
+                text: [
+                  t('readRecordAuthor', { author }),
+                  layout.simple ? '' : chapter,
+                  `${t('readRecordDurationLabel')}${duration(item.readTime)}`,
+                  `${t('readRecordLastReadLabel')}${formatReadRecordDate(item.lastRead)}`,
+                ]
+                  .filter(Boolean)
+                  .join(', '),
+              }}
+              accessibilityActions={[
+                { name: 'edit', label: t('historyEdit') },
+                {
+                  name: 'delete',
+                  label: t('deleteNamed', { name: item.bookName }),
+                },
+              ]}
+              onAccessibilityAction={({ nativeEvent }) => {
+                if (nativeEvent.actionName === 'delete') setRemove(item);
+                if (nativeEvent.actionName === 'edit') editRecord(item);
+              }}
+              style={layout.simple ? s.item : s.enhanced}
+              onLongPress={() => editRecord(item)}
+              onPress={() => open(item)}
             >
-              <Text style={{ color: colors.text }}>{t('readRecordClear')}</Text>
+              {layout.simple ? (
+                <>
+                  <View style={s.textColumn}>
+                    <Text
+                      numberOfLines={1}
+                      style={[s.cell, { color: colors.text }]}
+                    >
+                      {item.bookName}
+                    </Text>
+                    {author ? (
+                      <Text
+                        numberOfLines={1}
+                        style={[s.cell, { color: colors.muted }]}
+                      >
+                        {t('readRecordAuthor', { author })}
+                      </Text>
+                    ) : null}
+                    <View style={s.detailRow}>
+                      <Text
+                        numberOfLines={1}
+                        style={[s.cell, { color: colors.muted }]}
+                      >
+                        {t('readRecordDurationLabel')}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[s.cell, s.flex, { color: colors.muted }]}
+                      >
+                        {duration(item.readTime)}
+                      </Text>
+                    </View>
+                    <View style={s.detailRow}>
+                      <Text
+                        numberOfLines={1}
+                        style={[s.cell, { color: colors.muted }]}
+                      >
+                        {t('readRecordLastReadLabel')}
+                      </Text>
+                      <Text
+                        numberOfLines={1}
+                        style={[s.cell, s.flex, { color: colors.muted }]}
+                      >
+                        {formatReadRecordDate(item.lastRead)}
+                      </Text>
+                    </View>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('deleteNamed', {
+                      name: item.bookName,
+                    })}
+                    style={s.touch}
+                    onPress={() => setRemove(item)}
+                  >
+                    <Text style={{ color: colors.text }}>
+                      {t('readRecordClear')}
+                    </Text>
+                  </Pressable>
+                </>
+              ) : (
+                <>
+                  <ReadRecordCover record={item} book={book} />
+                  <View style={{ flex: 1, marginLeft: 12 }}>
+                    <View style={{ flexDirection: 'row' }}>
+                      <Text
+                        numberOfLines={2}
+                        style={{
+                          flex: 1,
+                          fontWeight: 'bold',
+                          fontSize: 17,
+                          marginRight: 4,
+                          color: colors.text,
+                        }}
+                      >
+                        {item.bookName}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={t('deleteNamed', {
+                          name: item.bookName,
+                        })}
+                        style={[s.touch, { marginTop: -10, marginRight: -10 }]}
+                        onPress={() => setRemove(item)}
+                      >
+                        <SourceIcon
+                          name="ic_outline_delete"
+                          size={20}
+                          color={colors.muted}
+                        />
+                      </Pressable>
+                    </View>
+                    <View style={{ flexDirection: 'row' }}>
+                      <View style={s.textColumn}>
+                        <Text
+                          numberOfLines={1}
+                          style={[s.detail, { color: colors.muted }]}
+                        >
+                          {author}
+                        </Text>
+                        <Text
+                          numberOfLines={2}
+                          style={[s.detail, { color: colors.muted }]}
+                        >
+                          {chapter}
+                        </Text>
+                      </View>
+                      <View style={{ width: '40%', marginLeft: 8 }}>
+                        <Text
+                          style={{
+                            fontSize: 14,
+                            fontWeight: 'bold',
+                            textAlign: 'right',
+                            color: colors.text,
+                            marginTop: 4,
+                          }}
+                        >
+                          {duration(item.readTime)}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            textAlign: 'right',
+                            color: colors.muted,
+                            marginTop: 4,
+                          }}
+                        >
+                          {formatReadRecordDate(item.lastRead)}
+                        </Text>
+                      </View>
+                    </View>
+                  </View>
+                </>
+              )}
             </Pressable>
-          </Pressable>
-        )}
+          );
+        }}
       />
       {menu ? (
         <View
@@ -354,23 +590,65 @@ export function ReadRecords({
                   </Pressable>
                 ))
               ) : (
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityLabel={t('enableReadRecord')}
-                  accessibilityState={{ checked: enabled }}
-                  style={s.menuItem}
-                  onPress={() => {
-                    setEnabled(saveReadRecordEnabled(!enabled));
-                    closeMenu();
-                  }}
-                >
-                  <Text style={{ color: colors.primary, width: 24 }}>
-                    {enabled ? '✓' : ''}
-                  </Text>
-                  <Text style={{ color: colors.text }}>
-                    {t('enableReadRecord')}
-                  </Text>
-                </Pressable>
+                <>
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={t('enableReadRecord')}
+                    accessibilityState={{ checked: enabled }}
+                    style={s.menuItem}
+                    onPress={() => {
+                      setEnabled(saveReadRecordEnabled(!enabled));
+                      closeMenu();
+                    }}
+                  >
+                    <Text style={{ color: colors.primary, width: 24 }}>
+                      {enabled ? '✓' : ''}
+                    </Text>
+                    <Text style={{ color: colors.text }}>
+                      {t('enableReadRecord')}
+                    </Text>
+                  </Pressable>
+                  {(
+                    [
+                      ['simple', 'historySimple'],
+                      ['useDays', 'historyDays'],
+                      ['showSeconds', 'historySeconds'],
+                      ['fixed', 'historyFixed'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <Pressable
+                      key={key}
+                      accessibilityRole="checkbox"
+                      accessibilityLabel={t(label)}
+                      accessibilityState={{ checked: layout[key] }}
+                      style={s.menuItem}
+                      onPress={() => {
+                        setLayout(
+                          saveRecordLayout({ ...layout, [key]: !layout[key] }),
+                        );
+                        closeMenu();
+                      }}
+                    >
+                      <Text style={{ color: colors.primary, width: 24 }}>
+                        {layout[key] ? '✓' : ''}
+                      </Text>
+                      <Text style={{ color: colors.text }}>{t(label)}</Text>
+                    </Pressable>
+                  ))}
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={t('historyClear')}
+                    style={s.menuItem}
+                    onPress={() => {
+                      closeMenu();
+                      setClear(true);
+                    }}
+                  >
+                    <Text style={{ color: colors.text, marginLeft: 24 }}>
+                      {t('historyClear')}
+                    </Text>
+                  </Pressable>
+                </>
               )}
             </ScrollView>
           </View>
@@ -378,8 +656,30 @@ export function ReadRecords({
       ) : null}
       <InTreeSheet visible={!!remove} onDismiss={() => setRemove(null)}>
         <Text style={[s.sheetTitle, { color: colors.text }]}>
-          {t('deleteReadRecordTitle', { name: remove?.bookName ?? '' })}
+          {t('deleteReadRecordTitle', {
+            name: remove
+              ? remove.bookName +
+                ' · ' +
+                (remove.displayAuthor || t('historyNoAuthor'))
+              : '',
+          })}
         </Text>
+        {remove &&
+        remove.author.startsWith(READ_RECORD_AUTHOR_PREFIX) &&
+        decodeReadRecordAuthors(remove.author).length > 1 ? (
+          <Pressable
+            accessibilityRole="button"
+            style={s.sheetButton}
+            onPress={() => {
+              setAuthorDialog({ record: remove });
+              setRemove(null);
+            }}
+          >
+            <Text style={{ color: colors.primary }}>
+              {t('historyRemoveAuthor')}
+            </Text>
+          </Pressable>
+        ) : null}
         <View style={s.sheetActions}>
           <Pressable
             accessibilityRole="button"
@@ -393,8 +693,7 @@ export function ReadRecords({
             style={[s.sheetButton, { backgroundColor: colors.danger }]}
             onPress={() => {
               if (remove) {
-                setRecords(removeReadRecordsByName(remove.bookName));
-                setFilter('');
+                setRecords(deleteReadRecord(remove));
               }
               setRemove(null);
             }}
@@ -402,6 +701,126 @@ export function ReadRecords({
             <Text style={s.dangerText}>{t('delete')}</Text>
           </Pressable>
         </View>
+      </InTreeSheet>
+      <InTreeSheet visible={!!edit} onDismiss={() => setEdit(undefined)}>
+        {edit ? (
+          <View>
+            <Text
+              accessibilityRole="header"
+              style={[s.sheetTitle, { color: colors.text }]}
+            >
+              {t('historyEdit')}
+            </Text>
+            <Text style={{ color: colors.muted }}>
+              {t('historyEditSummary')}
+            </Text>
+            {(['name', 'author'] as const).map(field => (
+              <View key={field}>
+                <Text style={{ color: colors.muted, marginTop: 12 }}>
+                  {t(field === 'name' ? 'bookName' : 'author')}
+                </Text>
+                <TextInput
+                  accessibilityLabel={t(
+                    field === 'name' ? 'bookName' : 'author',
+                  )}
+                  value={edit[field]}
+                  onChangeText={value =>
+                    setEdit({ ...edit, [field]: value, error: undefined })
+                  }
+                  style={{
+                    minHeight: 44,
+                    color: colors.text,
+                    borderBottomColor: colors.primary,
+                    borderBottomWidth: 1,
+                  }}
+                />
+              </View>
+            ))}
+            {edit.error ? (
+              <Text accessibilityRole="alert" style={{ color: colors.danger }}>
+                {edit.error}
+              </Text>
+            ) : null}
+            <View style={s.sheetActions}>
+              <Pressable
+                accessibilityRole="button"
+                style={s.sheetButton}
+                onPress={() => setEdit(undefined)}
+              >
+                <Text style={{ color: colors.text }}>{t('cancel')}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                style={s.sheetButton}
+                onPress={saveEdit}
+              >
+                <Text style={{ color: colors.primary }}>{t('save')}</Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
+      </InTreeSheet>
+      <InTreeSheet
+        visible={!!authorDialog}
+        onDismiss={() => setAuthorDialog(undefined)}
+      >
+        {authorDialog ? (
+          <View>
+            <Text
+              accessibilityRole="header"
+              style={[s.sheetTitle, { color: colors.text }]}
+            >
+              {t('historyRemoveAuthor')}
+            </Text>
+            {authorDialog.removed ? (
+              <Text style={{ color: colors.text }}>
+                {t('historyRemoveConfirm', { author: authorDialog.removed })}
+              </Text>
+            ) : (
+              decodeReadRecordAuthors(authorDialog.record.author).map(name => (
+                <Pressable
+                  key={name}
+                  accessibilityRole="button"
+                  style={s.menuItem}
+                  onPress={() =>
+                    setAuthorDialog({ ...authorDialog, removed: name })
+                  }
+                >
+                  <Text style={{ color: colors.text }}>{name}</Text>
+                </Pressable>
+              ))
+            )}
+            <View style={s.sheetActions}>
+              <Pressable
+                accessibilityRole="button"
+                style={s.sheetButton}
+                onPress={() => setAuthorDialog(undefined)}
+              >
+                <Text style={{ color: colors.text }}>{t('cancel')}</Text>
+              </Pressable>
+              {authorDialog.removed ? (
+                <Pressable
+                  accessibilityRole="button"
+                  style={s.sheetButton}
+                  onPress={() => {
+                    setRecords(
+                      saveReadRecords(
+                        removeLegacyAuthor(
+                          loadReadRecords(),
+                          authorDialog.record,
+                          authorDialog.removed!,
+                        ),
+                      ),
+                    );
+                    setAuthorDialog(undefined);
+                  }}
+                >
+                  <Text style={{ color: colors.primary }}>{t('confirm')}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
       </InTreeSheet>
       <InTreeSheet visible={clear} onDismiss={() => setClear(false)}>
         <Text style={[s.sheetTitle, { color: colors.text }]}>
@@ -421,7 +840,7 @@ export function ReadRecords({
             style={[s.sheetButton, { backgroundColor: colors.danger }]}
             onPress={() => {
               setRecords(clearReadRecords());
-              setFilter('');
+
               setClear(false);
             }}
           >
@@ -465,6 +884,24 @@ const s = StyleSheet.create({
     top: 3,
     flexDirection: 'row',
   },
+  card: {
+    minHeight: 144,
+    padding: 16,
+    margin: 16,
+    borderRadius: 16,
+    flexDirection: 'row',
+    elevation: 2,
+    shadowOpacity: 0.12,
+    shadowRadius: 3,
+    shadowOffset: { width: 0, height: 2 },
+  },
+  enhanced: {
+    flexDirection: 'row',
+    paddingVertical: 16,
+    paddingHorizontal: 20,
+    minHeight: 112,
+  },
+  detail: { fontSize: 13, marginTop: 4 },
   summary: {
     flexDirection: 'row',
     alignItems: 'center',

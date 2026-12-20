@@ -187,7 +187,9 @@ function ReaderInlineHtml({
   );
 }
 
-function ReaderInlineImage({
+/** Shared image loading, sizing and click behavior for scroll and paragraph readers. */
+export function ReaderInlineImage({
+  label, menu,
   image,
   mode,
   headers,
@@ -195,6 +197,8 @@ function ReaderInlineImage({
   onOpenLink,
   imageStyle,
 }: {
+  label?: string;
+  menu?: () => void;
   image: ReaderImage;
   mode: ReaderImageClickMode;
   headers?: Record<string, string>;
@@ -234,7 +238,9 @@ function ReaderInlineImage({
   return (
     <Pressable
       accessibilityRole={mode === 'disabled' ? 'image' : 'imagebutton'}
-      accessibilityLabel={t('readerInlineImage')}
+      accessibilityLabel={label ?? t('readerInlineImage')}
+      accessibilityActions={menu ? [{ name: 'menu', label: t('paragraphReadMenu') }] : undefined}
+      onAccessibilityAction={event => { if (event.nativeEvent.actionName === 'menu') menu?.(); }}
       disabled={mode === 'disabled'}
       onPress={activate}
       onLayout={event => setWidth(Math.max(1, event.nativeEvent.layout.width))}

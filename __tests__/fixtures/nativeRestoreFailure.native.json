@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "sourceRoot": "/Users/dgz/code/github/legado",
+    "sourceRoot": "~/code/github/legado",
     "sources": [
       {
         "path": "app/src/main/java/io/legado/app/data/entities/ReadRecord.kt",

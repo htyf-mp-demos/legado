@@ -10,6 +10,14 @@ export type NativeReadRecord = {
   deviceId: string | null;
   bookName: string | null;
   author: string | null;
+  lastChapterTitle?: string | null;
+  lastChapterIndex?: number;
+  lastChapterPos?: number;
+  coverUrl?: string | null;
+  resolvedAuthor?: string | null;
+  displayBookName?: string | null;
+  displayAuthor?: string | null;
+  metadataEditedAt?: ReadRecordLong;
   readTime: ReadRecordLong;
   lastRead: ReadRecordLong;
 };
@@ -108,14 +116,37 @@ export function parseNativeReadRecords(
       lastRead: now(),
     };
     for (const [field, item] of value.entries) {
-      if (field === 'deviceId' || field === 'bookName' || field === 'author')
+      if (
+        field === 'deviceId' ||
+        field === 'bookName' ||
+        field === 'author' ||
+        field === 'displayBookName' ||
+        field === 'displayAuthor' ||
+        field === 'lastChapterTitle' ||
+        field === 'resolvedAuthor' ||
+        field === 'coverUrl'
+      )
         record[field] = isNull(item)
           ? null
           : item.kind === 'string'
             ? item.value
             : compactGsonJson(item);
-      else if ((field === 'readTime' || field === 'lastRead') && !isNull(item))
+      else if (
+        (field === 'readTime' ||
+          field === 'lastRead' ||
+          field === 'metadataEditedAt') &&
+        !isNull(item)
+      )
         record[field] = long(item, field);
+      else if (
+        (field === 'lastChapterIndex' || field === 'lastChapterPos') &&
+        !isNull(item)
+      ) {
+        const number = Number(long(item, field));
+        if (number < -2147483648 || number > 2147483647)
+          throw new Error('阅读记录章节位置超出范围');
+        record[field] = number;
+      }
     }
     return record;
   });

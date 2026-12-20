@@ -1,6 +1,9 @@
 import { inspectLegacyBackupDirectory } from './legacyBackupArchive';
 import {
   CachesDirectoryPath,
+  exists,
+  copyFile,
+  moveFile,
   DocumentDirectoryPath,
   mkdir,
   readDir,
@@ -56,6 +59,53 @@ export function localBackupFileName(
     ? 'legado-htyf-backup.zip'
     : `legado-htyf-backup-${stamp()}.zip`;
 }
+const automaticDirectory = DocumentDirectoryPath + '/LegadoBackups';
+
+/** Automatic backups cannot present a system save picker. Keep an app-owned copy for in-tree restore. */
+export async function saveAutomaticArchive(raw: string, name: string) {
+  if (!/^backup[^/\\]*\.zip$/.test(name))
+    throw new Error('Invalid backup name');
+  const archive = await createBackupArchive(raw);
+  const target = automaticDirectory + '/' + name;
+  const previous = target + '.previous';
+  try {
+    await mkdir(automaticDirectory);
+    if (await exists(target)) {
+      if (await exists(previous)) await unlink(previous);
+      await moveFile(target, previous);
+    }
+    try {
+      await moveFile(archive, target);
+    } catch (error) {
+      if (await exists(previous)) await moveFile(previous, target);
+      throw error;
+    }
+    if (await exists(previous)) await remove(previous);
+    return target;
+  } finally {
+    await remove(archive);
+  }
+}
+
+/** Show only backups owned by the scheduled local writer. */
+export async function automaticArchives() {
+  if (!(await exists(automaticDirectory))) return [];
+  return (await readDir(automaticDirectory))
+    .filter(file => file.isFile() && /^backup.*\.zip$/.test(file.name))
+    .map(file => file.name)
+    .sort()
+    .reverse();
+}
+
+/** Inspection consumes the staging archive, so copy rather than pass the saved ZIP. */
+export async function inspectAutomaticArchive(name: string) {
+  if (!/^backup[^/\\]*\.zip$/.test(name))
+    throw new Error('Invalid backup name');
+  const staged = CachesDirectoryPath + '/legado-preview-' + token() + '.zip';
+  await copyFile(automaticDirectory + '/' + name, staged);
+  return inspectLocalBackupArchive(staged);
+}
+
 export async function saveBackupArchive(raw = createBackup()) {
   const path = await createBackupArchive(raw);
   try {
@@ -98,7 +148,7 @@ export async function inspectLocalBackupArchive(
     const original = parseBackup(await readFile(backup.path, 'utf8'));
     const directories = files
       .filter(
-        item => item.isDirectory() && ['covers', 'bg'].includes(item.name),
+        item => item.isDirectory() && ['covers', 'bg', 'readRecordCovers'].includes(item.name),
       )
       .map(item => item.name);
     const declared = new Set(

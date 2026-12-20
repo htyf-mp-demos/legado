@@ -2,6 +2,7 @@ jest.mock('@dr.pogodin/react-native-fs', () => ({
   CachesDirectoryPath: '/cache',
   DocumentDirectoryPath: '/docs',
   mkdir: jest.fn(),
+  copyFile: jest.fn(), moveFile: jest.fn(), exists: jest.fn(),
   readDir: jest.fn(),
   readFile: jest.fn(async () => 'raw'),
   unlink: jest.fn(),
@@ -43,7 +44,7 @@ jest.mock('../src/core/legacyBackupArchive', () => ({
     warnings: [],
   })),
 }));
-import { readDir, unlink, writeFile } from '@dr.pogodin/react-native-fs';
+import { copyFile, moveFile, exists, readDir, unlink, writeFile } from '@dr.pogodin/react-native-fs';
 import { saveDocuments } from '@react-native-documents/picker';
 import { parseBackup } from '../src/data/backup';
 import {
@@ -52,6 +53,7 @@ import {
 } from '../src/core/backupMedia';
 import { inspectLegacyBackupDirectory } from '../src/core/legacyBackupArchive';
 import {
+  saveAutomaticArchive, inspectAutomaticArchive,
   createBackupArchive,
   inspectLocalBackupArchive,
   saveBackupArchive,
@@ -165,4 +167,20 @@ test('ordinary native ZIP inspection uses the current local password by default'
     'fixture-password',
   );
   expect(result.legacyFiles).toEqual(['bookshelf.json']);
+});
+
+test('rotates the previous automatic ZIP back if the new file cannot be installed', async () => {
+  const path = '/docs/LegadoBackups/backup-htyf.zip';
+  jest.mocked(exists).mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  (moveFile as jest.Mock).mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('full'));
+  await expect(saveAutomaticArchive('raw', 'backup-htyf.zip')).rejects.toThrow('full');
+  expect(moveFile).toHaveBeenLastCalledWith(path + '.previous', path);
+});
+test('previews only a temporary copy, leaving the scheduled backup intact', async () => {
+  const path = '/docs/LegadoBackups/backup-htyf.zip';
+  (readDir as jest.Mock).mockResolvedValueOnce([]);
+  await inspectAutomaticArchive('backup-htyf.zip');
+  expect(copyFile).toHaveBeenCalledWith(path, expect.stringMatching(/^\/cache\//));
+  expect(unlink).not.toHaveBeenCalledWith(path);
+  await expect(inspectAutomaticArchive('backup/../outside.zip')).rejects.toThrow();
 });

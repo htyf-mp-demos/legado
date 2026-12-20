@@ -77,6 +77,8 @@ export type Book = {
   manualReplaceRuleIds?: number[];
   useReplaceRules?: boolean;
   reverseToc?: boolean;
+  /** UI-only order. Must not alter chapter identity, parser order or reading position. */
+  reverseTocDisplay?: boolean;
   tocExpanded?: boolean;
   simulatedReading?: {
     enabled: boolean;
@@ -152,6 +154,8 @@ export type BookChapter = {
   wordCount?: string;
 };
 export type Bookmark = {
+  bookName?:string;
+  bookAuthor?:string;
   id: string;
   bookId: string;
   chapterId: string;
@@ -161,6 +165,8 @@ export type Bookmark = {
   createdAt: number;
 };
 export type Highlight = {
+  bookName?:string;
+  bookAuthor?:string;
   id: string;
   bookId: string;
   chapterId: string;

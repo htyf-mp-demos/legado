@@ -8,6 +8,7 @@ jest.mock('../src/data/storage', () => ({
     set: (key: string, value: string) => mockValues.set(key, value),
   },
 }));
+jest.mock('../src/components/ReadRecordCover',()=>({ReadRecordCover:()=>null}));
 jest.mock('react-native', () => ({
   View: 'View',
   Text: 'Text',
@@ -98,7 +99,7 @@ test('accessible per-record deletion confirms its target, can cancel and retains
   expect(
     tree.root
       .findAllByType(Text)
-      .some(item => item.props.children === 'deleteReadRecordTitle:First'),
+      .some(item => item.props.children === 'deleteReadRecordTitle:First · A'),
   ).toBe(true);
   expect(loadReadRecords()).toEqual([first, second]);
   await pressText('cancel');

@@ -643,7 +643,7 @@ test('failed index write rolls back typed values and the exact previous index', 
   expect(Object.fromEntries(target.values)).toEqual(before);
 });
 
-test('read-record restore uses device/title identity, keeps foreign counters replaceable and protects local identity', () => {
+test('read-record restore uses device/title/author identity, keeps foreign counters replaceable and protects local identity', () => {
   const target = memory({
     'reading.record-device.v1': 'own-device',
     'reading.record-sort.v1': 'duration',
@@ -699,13 +699,11 @@ test('read-record restore uses device/title identity, keeps foreign counters rep
     readTime: 100,
     lastRead: 10,
   });
-  expect(rows[1]).toMatchObject({
-    deviceId: 'remote',
-    readTime: 5,
-    lastRead: 40,
-  });
-  expect(rows[0].author).toBe('\u001eauthors:["乙","甲"]');
-  expect(rows[1].author).toBe(rows[0].author);
+  expect(rows).toHaveLength(4);
+  expect(rows[1]).toMatchObject({deviceId:'remote',readTime:200,author:'乙',lastRead:20});
+  expect(rows[2]).toMatchObject({deviceId:'own-device',readTime:50,author:'乙',lastRead:30});
+  expect(rows[3]).toMatchObject({deviceId:'remote',readTime:5,author:'甲',lastRead:40});
+  expect(rows[0].author).toBe('甲');
   expect(target.storage.getString('reading.record-device.v1')).toBe(
     'own-device',
   );

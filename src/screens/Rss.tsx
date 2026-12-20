@@ -17,6 +17,7 @@ import {
   clearRssFavorites,
   DEFAULT_RSS_FAVORITE_GROUP,
   deleteRssFavoriteGroup,
+  rssRecordEnabled, setRssRecordEnabled,
   loadRssArticles,
   filterRssArticles,
   loadRssSources,
@@ -43,6 +44,7 @@ export function Rss({
   const [sources, setSources] = useState<RssSource[]>([]);
   const [articles, setArticles] = useState<RssArticle[]>([]);
   const [sourceUrl, setSourceUrl] = useState('');
+  const [recordEnabled, setRecordEnabled] = useState(rssRecordEnabled);
   const [articleView, setArticleView] = useState<RssArticleView>('all');
   const [favoriteGroup, setFavoriteGroup] = useState('');
   const [favoriteDelete, setFavoriteDelete] = useState<'group' | 'all' | null>(
@@ -61,6 +63,7 @@ export function Rss({
   const request = useRef(0);
   useFocusEffect(
     useCallback(() => {
+      setRecordEnabled(rssRecordEnabled());
       const nextSources = loadRssSources();
       setSources(nextSources);
       setArticles(loadRssArticles());
@@ -397,6 +400,12 @@ export function Rss({
             </Text>
           </Pressable>
         ))}
+        {articleView === 'history' ? <Pressable accessibilityRole="checkbox"
+          accessibilityLabel={t('rssEnableRecord')} accessibilityState={{ checked: recordEnabled }}
+          style={[s.action, { backgroundColor: colors.surface, minHeight: 44 }]}
+          onPress={() => setRecordEnabled(setRssRecordEnabled(!recordEnabled))}>
+          <Text style={[s.actionText, { color: colors.text }]}>{recordEnabled ? '☑' : '☐'}　{t('rssEnableRecord')}</Text>
+        </Pressable> : null}
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t('importRssSources')}
